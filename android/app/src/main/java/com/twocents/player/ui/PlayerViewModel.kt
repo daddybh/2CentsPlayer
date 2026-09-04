@@ -13,6 +13,9 @@ import com.twocents.player.data.AiSettingsStore
 import com.twocents.player.data.AndroidRadioDiagnosticLogger
 import com.twocents.player.data.FavoritesStore
 import com.twocents.player.data.MusicLibraryRepository
+import com.twocents.player.data.MusicChart
+import com.twocents.player.data.MusicChartCategory
+import com.twocents.player.data.MusicChartsRepository
 import com.twocents.player.data.NeteaseSearchRepository
 import com.twocents.player.data.NeteaseSimiRepository
 import com.twocents.player.data.RadioSessionStore
@@ -95,6 +98,7 @@ class PlayerViewModel(
         neteaseRepository = neteaseSearchRepository,
         logger = radioDiagnosticLogger,
     )
+    private val musicChartsRepository = MusicChartsRepository()
     private val favoritesStore = FavoritesStore(application)
     private val radioSessionStore = RadioSessionStore(application)
     private val radioHistoryStore = RadioHistoryStore.fromContext(application)
@@ -112,6 +116,8 @@ class PlayerViewModel(
     }
 
     private var latestSearchRequestId = 0L
+    private var latestChartsRequestId = 0L
+    private var latestChartTracksRequestId = 0L
     private var latestPlaybackRequestId = 0L
     private var latestPlayerCommandId = 0L
     private var latestLyricsRequestId = 0L
@@ -142,6 +148,9 @@ class PlayerViewModel(
         private set
 
     var isSearchPageVisible by mutableStateOf(false)
+        private set
+
+    var chartsState by mutableStateOf(ChartsUiState())
         private set
 
     var favoritesState by mutableStateOf(FavoritesUiState(tracks = initialFavorites))
@@ -287,6 +296,7 @@ class PlayerViewModel(
         favoritesState = favoritesState.copy(isVisible = false)
         lyricsState = lyricsState.copy(isVisible = false)
         aiSettingsState = aiSettingsState.copy(isVisible = false)
+        chartsState = chartsState.copy(isVisible = false)
         isSearchPageVisible = true
     }
 
@@ -297,6 +307,7 @@ class PlayerViewModel(
     fun openFavorites() {
         lyricsState = lyricsState.copy(isVisible = false)
         aiSettingsState = aiSettingsState.copy(isVisible = false)
+        chartsState = chartsState.copy(isVisible = false)
         favoritesState = favoritesState.copy(isVisible = true)
         isSearchPageVisible = false
     }
@@ -307,6 +318,7 @@ class PlayerViewModel(
 
     fun openLyricsScreen() {
         aiSettingsState = aiSettingsState.copy(isVisible = false)
+        chartsState = chartsState.copy(isVisible = false)
         lyricsState = lyricsState.copy(isVisible = true)
         loadLyricsForCurrentTrack()
         isSearchPageVisible = false
@@ -319,12 +331,170 @@ class PlayerViewModel(
     fun openAiSettings() {
         favoritesState = favoritesState.copy(isVisible = false)
         lyricsState = lyricsState.copy(isVisible = false)
+        chartsState = chartsState.copy(isVisible = false)
         loadStoredAiSettings(isVisible = true)
         isSearchPageVisible = false
     }
 
     fun closeAiSettings() {
         loadStoredAiSettings()
+    }
+
+    fun openCharts() {
+        favoritesState = favoritesState.copy(isVisible = false)
+        lyricsState = lyricsState.copy(isVisible = false)
+        aiSettingsState = aiSettingsState.copy(isVisible = false)
+        isSearchPageVisible = false
+        latestChartTracksRequestId += 1L
+        chartsState = chartsState.copy(
+            isVisible = true,
+            selectedChart = null,
+            isLoadingTracks = false,
+            tracks = emptyList(),
+            tracksErrorMessage = null,
+        )
+        refreshCharts()
+    }
+
+    fun navigateBackFromCharts() {
+        if (chartsState.selectedChart != null) {
+            latestChartTracksRequestId += 1L
+            chartsState = chartsState.copy(
+                selectedChart = null,
+                isLoadingTracks = false,
+                tracks = emptyList(),
+                tracksErrorMessage = null,
+            )
+        } else {
+            closeCharts()
+        }
+    }
+
+    fun closeCharts() {
+        latestChartTracksRequestId += 1L
+        chartsState = chartsState.copy(
+            isVisible = false,
+            selectedChart = null,
+            isLoadingTracks = false,
+            tracks = emptyList(),
+            tracksErrorMessage = null,
+        )
+    }
+
+    fun selectChartCategory(category: MusicChartCategory) {
+        chartsState = chartsState.copy(selectedCategory = category)
+    }
+
+    fun refreshCharts() {
+        if (chartsState.isLoading || chartsState.isRefreshing) return
+
+        val hasCachedCharts = chartsState.charts.isNotEmpty()
+        val requestId = ++latestChartsRequestId
+        chartsState = chartsState.copy(
+            isLoading = !hasCachedCharts,
+            isRefreshing = hasCachedCharts,
+            errorMessage = null,
+        )
+
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    musicChartsRepository.fetchCharts()
+                }
+            }.onSuccess { charts ->
+                if (requestId != latestChartsRequestId) return@onSuccess
+                chartsState = chartsState.copy(
+                    isLoading = false,
+                    isRefreshing = false,
+                    charts = charts,
+                    errorMessage = if (charts.isEmpty()) "线上暂时没有返回可用榜单。" else null,
+                    lastSyncedAtMillis = System.currentTimeMillis(),
+                )
+            }.onFailure { error ->
+                if (requestId != latestChartsRequestId) return@onFailure
+                chartsState = chartsState.copy(
+                    isLoading = false,
+                    isRefreshing = false,
+                    errorMessage = error.message ?: "在线榜单加载失败，请稍后重试。",
+                )
+            }
+        }
+    }
+
+    fun selectMusicChart(chart: MusicChart) {
+        val requestId = ++latestChartTracksRequestId
+        chartsState = chartsState.copy(
+            selectedChart = chart,
+            isLoadingTracks = true,
+            tracks = emptyList(),
+            tracksErrorMessage = null,
+        )
+        loadChartTracks(chart = chart, requestId = requestId)
+    }
+
+    fun retrySelectedChart() {
+        val chart = chartsState.selectedChart ?: return
+        if (chartsState.isLoadingTracks) return
+        val requestId = ++latestChartTracksRequestId
+        chartsState = chartsState.copy(
+            isLoadingTracks = true,
+            tracksErrorMessage = null,
+        )
+        loadChartTracks(chart = chart, requestId = requestId)
+    }
+
+    fun playSelectedChart() {
+        val queue = chartsState.tracks.map(::normalizeTrack)
+        if (queue.isEmpty()) return
+        closeCharts()
+        prepareTrackForPlayback(
+            queue = queue,
+            index = 0,
+            playWhenReady = true,
+            source = PlaybackSource.REGULAR,
+        )
+    }
+
+    fun selectChartTrack(track: Track) {
+        val queue = chartsState.tracks.map(::normalizeTrack)
+        if (queue.isEmpty()) return
+        val selectedIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        closeCharts()
+        prepareTrackForPlayback(
+            queue = queue,
+            index = selectedIndex,
+            playWhenReady = true,
+            source = PlaybackSource.REGULAR,
+        )
+    }
+
+    private fun loadChartTracks(
+        chart: MusicChart,
+        requestId: Long,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    musicChartsRepository.fetchChartTracks(chart.id)
+                }
+            }.onSuccess { tracks ->
+                if (requestId != latestChartTracksRequestId) return@onSuccess
+                if (chartsState.selectedChart?.id != chart.id) return@onSuccess
+                chartsState = chartsState.copy(
+                    isLoadingTracks = false,
+                    tracks = tracks.map(::normalizeTrack),
+                    tracksErrorMessage = if (tracks.isEmpty()) "这个榜单暂时没有可播放的歌曲。" else null,
+                )
+            }.onFailure { error ->
+                if (requestId != latestChartTracksRequestId) return@onFailure
+                if (chartsState.selectedChart?.id != chart.id) return@onFailure
+                chartsState = chartsState.copy(
+                    isLoadingTracks = false,
+                    tracks = emptyList(),
+                    tracksErrorMessage = error.message ?: "榜单歌曲加载失败，请稍后重试。",
+                )
+            }
+        }
     }
 
     fun updateAiEndpoint(endpoint: String) {
@@ -1811,6 +1981,7 @@ class PlayerViewModel(
         return sequenceOf(
             playbackState.playlist.asSequence(),
             searchState.results.asSequence(),
+            chartsState.tracks.asSequence(),
             favoritesState.tracks.asSequence(),
             aiRecommendationState.tracks.asSequence().map { it.track },
         ).flatten().firstOrNull { it.id == trackId }
@@ -1819,6 +1990,10 @@ class PlayerViewModel(
     private fun syncFavoriteFlags() {
         searchState = searchState.copy(
             results = searchState.results.map(::normalizeTrack),
+        )
+
+        chartsState = chartsState.copy(
+            tracks = chartsState.tracks.map(::normalizeTrack),
         )
 
         playbackState = playbackState.copy(

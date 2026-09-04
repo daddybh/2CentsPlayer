@@ -54,6 +54,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -125,6 +127,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.twocents.player.data.MusicChart
+import com.twocents.player.data.MusicChartCategory
 import com.twocents.player.data.Track
 import com.twocents.player.ui.theme.AccentCoral
 import com.twocents.player.ui.theme.AccentGold
@@ -156,6 +160,7 @@ fun PlayerApp(
     val playbackState = viewModel.playbackState
     val searchState = viewModel.searchState
     val favoritesState = viewModel.favoritesState
+    val chartsState = viewModel.chartsState
     val lyricsState = viewModel.lyricsState
     val aiSettingsState = viewModel.aiSettingsState
     val aiRecommendationState = viewModel.aiRecommendationState
@@ -225,6 +230,8 @@ fun PlayerApp(
                 onOpenAiSettings = viewModel::openAiSettings,
                 onSearch = viewModel::openSearch,
             )
+
+            ChartsEntryCard(onOpenCharts = viewModel::openCharts)
 
             HeroArtwork(
                 title = currentTrack?.title ?: "未选择歌曲",
@@ -309,6 +316,19 @@ fun PlayerApp(
         onLoadMore = viewModel::loadMoreSearchTracks,
         onNavigateBack = viewModel::closeSearch,
         onSelectTrack = viewModel::selectTrack,
+        onToggleFavorite = viewModel::toggleFavorite,
+    )
+
+    ChartsPageLayer(
+        state = chartsState,
+        currentTrackId = currentTrack?.id,
+        onNavigateBack = viewModel::navigateBackFromCharts,
+        onRefresh = viewModel::refreshCharts,
+        onCategorySelected = viewModel::selectChartCategory,
+        onChartSelected = viewModel::selectMusicChart,
+        onRetryChartTracks = viewModel::retrySelectedChart,
+        onPlayAll = viewModel::playSelectedChart,
+        onSelectTrack = viewModel::selectChartTrack,
         onToggleFavorite = viewModel::toggleFavorite,
     )
 
@@ -397,6 +417,62 @@ private fun SearchPageLayer(
                 onNavigateBack = onNavigateBack,
                 onSelectTrack = onSelectTrack,
                 onToggleFavorite = onToggleFavorite,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChartsPageLayer(
+    state: ChartsUiState,
+    currentTrackId: String?,
+    onNavigateBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onCategorySelected: (MusicChartCategory) -> Unit,
+    onChartSelected: (MusicChart) -> Unit,
+    onRetryChartTracks: () -> Unit,
+    onPlayAll: () -> Unit,
+    onSelectTrack: (Track) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+) {
+    AnimatedVisibility(
+        visible = state.isVisible,
+        enter = slideInHorizontally(
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            initialOffsetX = { fullWidth -> fullWidth },
+        ) + fadeIn(animationSpec = tween(durationMillis = 220)),
+        exit = slideOutHorizontally(
+            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+            targetOffsetX = { fullWidth -> fullWidth },
+        ) + fadeOut(animationSpec = tween(durationMillis = 180)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MidnightBackground,
+                            SurfacePrimary,
+                            MidnightBackground,
+                        ),
+                    ),
+                ),
+        ) {
+            ChartsPage(
+                state = state,
+                currentTrackId = currentTrackId,
+                onNavigateBack = onNavigateBack,
+                onRefresh = onRefresh,
+                onCategorySelected = onCategorySelected,
+                onChartSelected = onChartSelected,
+                onRetryChartTracks = onRetryChartTracks,
+                onPlayAll = onPlayAll,
+                onSelectTrack = onSelectTrack,
+                onToggleFavorite = onToggleFavorite,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
             )
         }
     }
@@ -925,6 +1001,89 @@ private fun PlayerHeader(
                 icon = Icons.Default.Search,
                 contentDescription = "打开搜索",
                 onClick = onSearch,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChartsEntryCard(
+    onOpenCharts: () -> Unit,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        AccentGold.copy(alpha = 0.20f),
+                        AccentCoral.copy(alpha = 0.10f),
+                        SurfaceSecondary.copy(alpha = 0.76f),
+                    ),
+                ),
+            )
+            .border(1.dp, AccentGold.copy(alpha = 0.22f), shape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "打开在线音乐排行榜",
+                onClick = onOpenCharts,
+            )
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        horizontalArrangement = Arrangement.spacedBy(13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            modifier = Modifier.size(46.dp),
+            shape = RoundedCornerShape(15.dp),
+            color = AccentGold,
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Leaderboard,
+                    contentDescription = null,
+                    tint = MidnightBackground,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = "在线音乐排行榜",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary,
+            )
+            Text(
+                text = "热门、曲风、地区与全球榜单",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "实时",
+                style = MaterialTheme.typography.labelSmall,
+                color = AccentGold,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = TextTertiary,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
