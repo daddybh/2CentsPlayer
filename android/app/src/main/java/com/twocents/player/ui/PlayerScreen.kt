@@ -2,12 +2,7 @@ package com.twocents.player.ui
 
 import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -21,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,11 +26,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -85,6 +83,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarDuration
@@ -97,9 +96,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -111,6 +112,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -120,8 +123,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -164,9 +172,16 @@ fun PlayerApp(
     val lyricsState = viewModel.lyricsState
     val aiSettingsState = viewModel.aiSettingsState
     val aiRecommendationState = viewModel.aiRecommendationState
-    val isSearchPageVisible = viewModel.isSearchPageVisible
+    var destination by rememberSaveable { mutableStateOf(PlayerDestination.HOME) }
+    val pageStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val currentTrack = playbackState.currentTrack
     val snackbarHostState = remember { SnackbarHostState() }
+    var isNowPlayingVisible by rememberSaveable { mutableStateOf(false) }
+    var bottomDockHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val bottomDockHeight = with(density) { bottomDockHeightPx.toDp() }
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val currentRecommendationReason = remember(
         currentTrack?.id,
         aiRecommendationState.tracks,
@@ -175,12 +190,6 @@ fun PlayerApp(
             .firstOrNull { recommendation -> recommendation.track.id == currentTrack?.id }
             ?.reason
             ?.toDisplayRecommendationReason()
-    }
-    val orderedQueue = remember(playbackState.playlist, playbackState.currentIndex) {
-        buildOrderedQueue(
-            playlist = playbackState.playlist,
-            currentIndex = playbackState.currentIndex,
-        )
     }
 
     BindPlayer(viewModel)
@@ -200,88 +209,96 @@ fun PlayerApp(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MidnightBackground,
-                        DeepOceanBackground,
-                        MidnightBackground,
-                    ),
-                ),
-            ),
-    ) {
-        PlayerBackdrop(isPlaying = playbackState.isPlaying)
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            PlayerHeader(
-                favoriteCount = favoritesState.tracks.size,
-                onOpenFavorites = viewModel::openFavorites,
-                onOpenAiSettings = viewModel::openAiSettings,
-                onSearch = viewModel::openSearch,
-            )
-
-            ChartsEntryCard(onOpenCharts = viewModel::openCharts)
-
-            HeroArtwork(
-                title = currentTrack?.title ?: "未选择歌曲",
-                artist = currentTrack?.artist ?: "未知艺术家",
-                album = currentTrack?.album.orEmpty(),
-                coverUrl = currentTrack?.coverUrl.orEmpty(),
-                currentMs = playbackState.currentPositionMs,
-                totalMs = currentTrack?.durationMs ?: 0L,
-                isPlaying = playbackState.isPlaying,
-                isPreparing = playbackState.isPreparing,
-                isFavorite = currentTrack?.isFavorite == true,
-                statusMessage = playbackState.statusMessage,
-                currentIndex = playbackState.currentIndex,
-                queueCount = playbackState.playlist.size,
-                isHeartModeActive = aiRecommendationState.isActive,
-                isHeartModeLoading = aiRecommendationState.isLoading || aiRecommendationState.isLoadingMore,
-                heartModeStatusLabel = aiRecommendationState.statusLabel,
-                isHeartModeDegraded = aiRecommendationState.isDegraded,
-                heartModeErrorMessage = aiRecommendationState.errorMessage,
-                hasFavorites = favoritesState.tracks.isNotEmpty(),
-                recommendationReason = currentRecommendationReason,
-                onSeek = viewModel::seekTo,
-                onPlayPause = viewModel::togglePlayPause,
-                onSkipNext = viewModel::skipNext,
-                onSkipPrevious = viewModel::skipPrevious,
-                onOpenLyrics = viewModel::openLyricsScreen,
-                onToggleFavorite = viewModel::toggleFavorite,
-                onToggleHeartMode = if (favoritesState.tracks.isEmpty()) {
-                    viewModel::openSearch
-                } else {
-                    viewModel::toggleHeartMode
-                },
-                onDislikeRecommendation = viewModel::dislikeCurrentRadioTrack,
-            )
-
-            QueueSection(
-                queue = orderedQueue,
-                currentIndex = playbackState.currentIndex,
-                isPlaying = playbackState.isPlaying,
-                onSelectTrack = viewModel::selectPlaylistTrack,
-            )
+    val covered = isNowPlayingVisible || lyricsState.isVisible || aiSettingsState.isVisible
+    fun selectDestination(target: PlayerDestination) {
+        if (target == destination) return
+        focusManager.clearFocus(force = true)
+        destination = target
+        if (target == PlayerDestination.DISCOVER &&
+            chartsState.charts.isEmpty() && !chartsState.isLoading) {
+            viewModel.refreshCharts()
         }
+    }
 
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(20.dp),
-        )
+    PrimaryPlayerScaffold(
+        playbackState = playbackState,
+        selectedDestination = destination,
+        onOpenHome = { selectDestination(PlayerDestination.HOME) },
+        onOpenCharts = { selectDestination(PlayerDestination.DISCOVER) },
+        onOpenSearch = { selectDestination(PlayerDestination.SEARCH) },
+        onOpenLibrary = { selectDestination(PlayerDestination.LIBRARY) },
+        onOpenNowPlaying = { isNowPlayingVisible = true },
+        onPlayPause = viewModel::togglePlayPause,
+        onSkipNext = viewModel::skipNext,
+        modifier = if (covered) Modifier.clearAndSetSemantics { } else Modifier,
+        onDockHeightChanged = { bottomDockHeightPx = it },
+    ) { padding ->
+        pageStates.SaveableStateProvider(destination.name) {
+            val pageModifier = Modifier.fillMaxSize().padding(padding)
+                .semantics { paneTitle = destination.label }
+            when (destination) {
+                PlayerDestination.HOME -> ListeningHomeScreen(
+                    playbackState = playbackState,
+                    favoriteTracks = favoritesState.tracks,
+                    isRadioActive = aiRecommendationState.isActive,
+                    isRadioLoading = aiRecommendationState.isLoading,
+                    radioStatusLabel = aiRecommendationState.statusLabel,
+                    radioErrorMessage = aiRecommendationState.errorMessage,
+                    onOpenSearch = { selectDestination(PlayerDestination.SEARCH) },
+                    onOpenCharts = { selectDestination(PlayerDestination.DISCOVER) },
+                    onOpenLibrary = { selectDestination(PlayerDestination.LIBRARY) },
+                    onOpenSettings = viewModel::openAiSettings,
+                    onToggleRadio = {
+                        if (favoritesState.tracks.isEmpty()) selectDestination(PlayerDestination.SEARCH)
+                        else viewModel.toggleHeartMode()
+                    },
+                    onSelectFavorite = viewModel::selectFavoriteTrack,
+                    onSelectQueueTrack = viewModel::selectPlaylistTrack,
+                    modifier = pageModifier,
+                )
+                PlayerDestination.SEARCH -> SearchPage(
+                    state = searchState,
+                    currentTrackId = currentTrack?.id,
+                    onQueryChange = viewModel::updateSearchQuery,
+                    onSearch = viewModel::searchTracks,
+                    onLoadMore = viewModel::loadMoreSearchTracks,
+                    onNavigateBack = { selectDestination(PlayerDestination.HOME) },
+                    onSelectTrack = viewModel::selectTrack,
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    modifier = pageModifier.imePadding(),
+                    backHandlerEnabled = !covered,
+                )
+                PlayerDestination.DISCOVER -> ChartsPage(
+                    state = chartsState,
+                    currentTrackId = currentTrack?.id,
+                    onNavigateBack = {
+                        if (chartsState.selectedChart != null) viewModel.navigateBackFromCharts()
+                        else selectDestination(PlayerDestination.HOME)
+                    },
+                    onRefresh = viewModel::refreshCharts,
+                    onCategorySelected = viewModel::selectChartCategory,
+                    onChartSelected = viewModel::selectMusicChart,
+                    onRetryChartTracks = viewModel::retrySelectedChart,
+                    onPlayAll = viewModel::playSelectedChart,
+                    onSelectTrack = viewModel::selectChartTrack,
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    modifier = pageModifier,
+                    backHandlerEnabled = !covered,
+                )
+                PlayerDestination.LIBRARY -> LibraryPage(
+                    state = favoritesState,
+                    currentTrackId = currentTrack?.id,
+                    onNavigateBack = { selectDestination(PlayerDestination.HOME) },
+                    onPlayAll = { viewModel.playFavoriteTracks(shuffle = false) },
+                    onShufflePlay = { viewModel.playFavoriteTracks(shuffle = true) },
+                    onFindMusic = { selectDestination(PlayerDestination.SEARCH) },
+                    onSelectTrack = viewModel::selectFavoriteTrack,
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    modifier = pageModifier,
+                    backHandlerEnabled = !covered,
+                )
+            }
+        }
     }
 
     if (aiSettingsState.isVisible) {
@@ -307,53 +324,34 @@ fun PlayerApp(
         }
     }
 
-    SearchPageLayer(
-        isVisible = isSearchPageVisible,
-        state = searchState,
-        currentTrackId = currentTrack?.id,
-        onQueryChange = viewModel::updateSearchQuery,
-        onSearch = viewModel::searchTracks,
-        onLoadMore = viewModel::loadMoreSearchTracks,
-        onNavigateBack = viewModel::closeSearch,
-        onSelectTrack = viewModel::selectTrack,
+    NowPlayingOverlay(
+        visible = isNowPlayingVisible,
+        playbackState = playbackState,
+        isFavorite = currentTrack?.isFavorite == true,
+        isRadioActive = aiRecommendationState.isActive,
+        isRadioLoading = aiRecommendationState.isLoading,
+        hasFavorites = favoritesState.tracks.isNotEmpty(),
+        recommendationReason = currentRecommendationReason,
+        isCovered = lyricsState.isVisible,
+        onClose = { isNowPlayingVisible = false },
+        onSeek = viewModel::seekTo,
+        onPlayPause = viewModel::togglePlayPause,
+        onSkipNext = viewModel::skipNext,
+        onSkipPrevious = viewModel::skipPrevious,
         onToggleFavorite = viewModel::toggleFavorite,
+        onToggleRadio = if (favoritesState.tracks.isEmpty()) {
+            {
+                isNowPlayingVisible = false
+                selectDestination(PlayerDestination.SEARCH)
+            }
+        } else {
+            viewModel::toggleHeartMode
+        },
+        onOpenLyrics = {
+            viewModel.openLyricsScreen()
+        },
+        onDislikeRecommendation = viewModel::dislikeCurrentRadioTrack,
     )
-
-    ChartsPageLayer(
-        state = chartsState,
-        currentTrackId = currentTrack?.id,
-        onNavigateBack = viewModel::navigateBackFromCharts,
-        onRefresh = viewModel::refreshCharts,
-        onCategorySelected = viewModel::selectChartCategory,
-        onChartSelected = viewModel::selectMusicChart,
-        onRetryChartTracks = viewModel::retrySelectedChart,
-        onPlayAll = viewModel::playSelectedChart,
-        onSelectTrack = viewModel::selectChartTrack,
-        onToggleFavorite = viewModel::toggleFavorite,
-    )
-
-    if (favoritesState.isVisible) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = viewModel::closeFavorites,
-            sheetState = sheetState,
-            containerColor = SurfacePrimary,
-            contentColor = TextPrimary,
-            dragHandle = {
-                BottomSheetDefaults.DragHandle(color = TextTertiary)
-            },
-        ) {
-            FavoritesSheet(
-                state = favoritesState,
-                currentTrackId = currentTrack?.id,
-                onClose = viewModel::closeFavorites,
-                onPlayAll = { viewModel.playFavoriteTracks(shuffle = false) },
-                onShufflePlay = { viewModel.playFavoriteTracks(shuffle = true) },
-                onSelectTrack = viewModel::selectFavoriteTrack,
-                onToggleFavorite = viewModel::toggleFavorite,
-            )
-        }
-    }
 
     if (lyricsState.isVisible) {
         LyricsDetailScreen(
@@ -367,115 +365,70 @@ fun PlayerApp(
             onToggleFavorite = viewModel::toggleFavorite,
         )
     }
-}
 
-@Composable
-private fun SearchPageLayer(
-    isVisible: Boolean,
-    state: SearchUiState,
-    currentTrackId: String?,
-    onQueryChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onLoadMore: () -> Unit,
-    onNavigateBack: () -> Unit,
-    onSelectTrack: (Track) -> Unit,
-    onToggleFavorite: (Track) -> Unit,
-) {
-    AnimatedVisibility(
-        visible = isVisible,
-        enter = slideInHorizontally(
-            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-            initialOffsetX = { fullWidth -> fullWidth },
-        ) + fadeIn(animationSpec = tween(durationMillis = 220)),
-        exit = slideOutHorizontally(
-            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-            targetOffsetX = { fullWidth -> fullWidth },
-        ) + fadeOut(animationSpec = tween(durationMillis = 180)),
-    ) {
-        Box(
+    Box(modifier = Modifier.fillMaxSize()) {
+        SnackbarHost(
+            hostState = snackbarHostState,
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MidnightBackground,
-                            SurfacePrimary,
-                            MidnightBackground,
-                        ),
-                    ),
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    bottom = when {
+                        isImeVisible -> 20.dp
+                        lyricsState.isVisible || isNowPlayingVisible -> 20.dp
+                        bottomDockHeightPx > 0 -> bottomDockHeight + 8.dp
+                        else -> 104.dp
+                    },
                 ),
-        ) {
-            SearchPage(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-                state = state,
-                currentTrackId = currentTrackId,
-                onQueryChange = onQueryChange,
-                onSearch = onSearch,
-                onLoadMore = onLoadMore,
-                onNavigateBack = onNavigateBack,
-                onSelectTrack = onSelectTrack,
-                onToggleFavorite = onToggleFavorite,
-            )
-        }
+        )
     }
 }
 
 @Composable
-private fun ChartsPageLayer(
-    state: ChartsUiState,
-    currentTrackId: String?,
-    onNavigateBack: () -> Unit,
-    onRefresh: () -> Unit,
-    onCategorySelected: (MusicChartCategory) -> Unit,
-    onChartSelected: (MusicChart) -> Unit,
-    onRetryChartTracks: () -> Unit,
-    onPlayAll: () -> Unit,
-    onSelectTrack: (Track) -> Unit,
-    onToggleFavorite: (Track) -> Unit,
+private fun PrimaryPlayerScaffold(
+    playbackState: com.twocents.player.data.PlaybackState,
+    selectedDestination: PlayerDestination,
+    onOpenHome: () -> Unit,
+    onOpenCharts: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onOpenNowPlaying: () -> Unit,
+    onPlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    modifier: Modifier = Modifier,
+    onDockHeightChanged: (Int) -> Unit = {},
+    content: @Composable (PaddingValues) -> Unit,
 ) {
-    AnimatedVisibility(
-        visible = state.isVisible,
-        enter = slideInHorizontally(
-            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-            initialOffsetX = { fullWidth -> fullWidth },
-        ) + fadeIn(animationSpec = tween(durationMillis = 220)),
-        exit = slideOutHorizontally(
-            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-            targetOffsetX = { fullWidth -> fullWidth },
-        ) + fadeOut(animationSpec = tween(durationMillis = 180)),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MidnightBackground,
-                            SurfacePrimary,
-                            MidnightBackground,
-                        ),
-                    ),
-                ),
-        ) {
-            ChartsPage(
-                state = state,
-                currentTrackId = currentTrackId,
-                onNavigateBack = onNavigateBack,
-                onRefresh = onRefresh,
-                onCategorySelected = onCategorySelected,
-                onChartSelected = onChartSelected,
-                onRetryChartTracks = onRetryChartTracks,
-                onPlayAll = onPlayAll,
-                onSelectTrack = onSelectTrack,
-                onToggleFavorite = onToggleFavorite,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-            )
-        }
-    }
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MidnightBackground,
+        bottomBar = {
+            if (!isImeVisible) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlayerBottomDock(
+                        playbackState = playbackState,
+                        selectedDestination = selectedDestination,
+                        onOpenHome = onOpenHome,
+                        onOpenCharts = onOpenCharts,
+                        onOpenSearch = onOpenSearch,
+                        onOpenLibrary = onOpenLibrary,
+                        onOpenNowPlaying = onOpenNowPlaying,
+                        onPlayPause = onPlayPause,
+                        onSkipNext = onSkipNext,
+                        modifier = Modifier.onSizeChanged { onDockHeightChanged(it.height) },
+                    )
+                }
+            }
+        },
+        content = content,
+    )
 }
 
 @Composable
@@ -490,6 +443,7 @@ private fun LyricsDetailScreen(
     onToggleFavorite: () -> Unit,
 ) {
     val currentTrack = playbackState.currentTrack
+    val motionEnabled = rememberMotionEnabled()
     val activeLineIndex = remember(state.lines, playbackState.currentPositionMs) {
         findActiveLyricLineIndex(
             lines = state.lines,
@@ -497,12 +451,26 @@ private fun LyricsDetailScreen(
         )
     }
     val lyricListState = rememberLazyListState()
+    var autoFollowEnabled by remember(currentTrack?.id) { mutableStateOf(true) }
 
     BackHandler(onBack = onClose)
 
-    LaunchedEffect(activeLineIndex, state.lines.size) {
-        if (activeLineIndex >= 0 && state.lines.isNotEmpty()) {
-            lyricListState.animateScrollToItem((activeLineIndex - 3).coerceAtLeast(0))
+    LaunchedEffect(lyricListState) {
+        lyricListState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                autoFollowEnabled = false
+            }
+        }
+    }
+
+    LaunchedEffect(activeLineIndex, state.lines.size, autoFollowEnabled) {
+        if (autoFollowEnabled && activeLineIndex >= 0 && state.lines.isNotEmpty()) {
+            val targetIndex = (activeLineIndex - 3).coerceAtLeast(0)
+            if (motionEnabled) {
+                lyricListState.animateScrollToItem(targetIndex)
+            } else {
+                lyricListState.scrollToItem(targetIndex)
+            }
         }
     }
 
@@ -517,7 +485,8 @@ private fun LyricsDetailScreen(
                         MidnightBackground,
                     ),
                 ),
-            ),
+            )
+            .semantics { paneTitle = "歌词" },
     ) {
         PlayerBackdrop(isPlaying = playbackState.isPlaying)
 
@@ -665,7 +634,23 @@ private fun LyricsDetailScreen(
                                 val isActive = index == activeLineIndex
 
                                 Box(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            selected = isActive
+                                            if (isActive) {
+                                                stateDescription = "当前歌词"
+                                            }
+                                        }
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "跳转到 ${formatTime(line.timestampMs)}",
+                                            onClick = {
+                                                autoFollowEnabled = true
+                                                onSeek(line.timestampMs)
+                                            },
+                                        ),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (isActive) {
@@ -698,7 +683,7 @@ private fun LyricsDetailScreen(
                                             color = when {
                                                 distance == 1 -> TextSecondary.copy(alpha = 0.96f)
                                                 distance == 2 -> TextTertiary.copy(alpha = 0.82f)
-                                                else -> TextTertiary.copy(alpha = 0.54f)
+                                                else -> TextTertiary.copy(alpha = 0.78f)
                                             },
                                             fontWeight = FontWeight.Normal,
                                         )
@@ -736,6 +721,29 @@ private fun LyricsDetailScreen(
                                     ),
                                 ),
                         )
+
+                        if (!autoFollowEnabled) {
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 10.dp, end = 6.dp),
+                                shape = PillShape,
+                                color = SurfaceElevated.copy(alpha = 0.94f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                            ) {
+                                Text(
+                                    text = "回到当前行",
+                                    modifier = Modifier
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = { autoFollowEnabled = true },
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = AccentMint,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -809,6 +817,9 @@ private fun LyricsBottomControls(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics {
+                        contentDescription = "播放进度 ${formatTime(currentMs)}，共 ${formatTime(totalMs)}"
+                    }
                     .scale(scaleX = 1f, scaleY = 0.38f),
             )
 
@@ -861,6 +872,13 @@ private fun LyricsBottomControls(
                             ),
                         )
                         .border(1.dp, Color.White.copy(alpha = 0.14f), ControlShape)
+                        .semantics {
+                            contentDescription = when {
+                                isPreparing -> "正在准备播放"
+                                isPlaying -> "暂停"
+                                else -> "播放"
+                            }
+                        }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -877,7 +895,7 @@ private fun LyricsBottomControls(
                     } else {
                         Icon(
                             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "暂停" else "播放",
+                            contentDescription = null,
                             tint = MidnightBackground,
                             modifier = Modifier.size(24.dp),
                         )

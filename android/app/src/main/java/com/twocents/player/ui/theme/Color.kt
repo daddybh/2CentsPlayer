@@ -2,19 +2,19 @@ package com.twocents.player.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val MidnightBackground = Color(0xFF08111E)
-val DeepOceanBackground = Color(0xFF0E1D31)
-val SurfacePrimary = Color(0xFF13273F)
-val SurfaceSecondary = Color(0xFF193551)
-val SurfaceElevated = Color(0xFF214666)
+val MidnightBackground = Color(0xFF0B0912)
+val DeepOceanBackground = Color(0xFF14101F)
+val SurfacePrimary = Color(0xFF181522)
+val SurfaceSecondary = Color(0xFF242034)
+val SurfaceElevated = Color(0xFF302A44)
 
-val AccentMint = Color(0xFF66E3B4)
-val AccentSky = Color(0xFF7BD7FF)
-val AccentGold = Color(0xFFF4C979)
-val AccentCoral = Color(0xFFFF8E81)
-val FavoriteRed = Color(0xFFFF7B8D)
+val AccentMint = Color(0xFF70E5B5)
+val AccentSky = Color(0xFFB7A3FF)
+val AccentGold = Color(0xFFF3C96B)
+val AccentCoral = Color(0xFFFF8A7A)
+val FavoriteRed = Color(0xFFFF7194)
 
-val TextPrimary = Color(0xFFF6F8FC)
-val TextSecondary = Color(0xFFC5D2E2)
-val TextTertiary = Color(0xFF8A9FB6)
-val TextMuted = Color(0xFF60758E)
+val TextPrimary = Color(0xFFF8F5FF)
+val TextSecondary = Color(0xFFD0C9DD)
+val TextTertiary = Color(0xFFA9A1B8)
+val TextMuted = Color(0xFF928AA3)

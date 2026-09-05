@@ -318,10 +318,8 @@ class PlayerViewModel(
 
     fun openLyricsScreen() {
         aiSettingsState = aiSettingsState.copy(isVisible = false)
-        chartsState = chartsState.copy(isVisible = false)
         lyricsState = lyricsState.copy(isVisible = true)
         loadLyricsForCurrentTrack()
-        isSearchPageVisible = false
     }
 
     fun closeLyricsScreen() {

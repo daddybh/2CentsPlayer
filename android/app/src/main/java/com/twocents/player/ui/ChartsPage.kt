@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,13 +84,13 @@ fun ChartsPage(
     onSelectTrack: (Track) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     modifier: Modifier = Modifier,
+    backHandlerEnabled: Boolean = true,
 ) {
-    BackHandler(onBack = onNavigateBack)
+    BackHandler(enabled = backHandlerEnabled, onBack = onNavigateBack)
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {

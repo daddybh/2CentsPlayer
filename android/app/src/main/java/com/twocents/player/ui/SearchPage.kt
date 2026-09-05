@@ -13,16 +13,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
@@ -45,6 +47,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,15 +85,27 @@ fun SearchPage(
     onSelectTrack: (Track) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     modifier: Modifier = Modifier,
+    backHandlerEnabled: Boolean = true,
 ) {
-    BackHandler(onBack = onNavigateBack)
+    val focusManager = LocalFocusManager.current
+    BackHandler(enabled = backHandlerEnabled) {
+        focusManager.clearFocus(force = true)
+        onNavigateBack()
+    }
 
     val canPaginateCurrentQuery = state.activeQuery.isNotBlank() && state.activeQuery == state.query.trim()
+    val showsScrollableResults = state.errorMessage == null && state.results.isNotEmpty()
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .navigationBarsPadding()
+            .then(
+                if (showsScrollableResults) {
+                    Modifier
+                } else {
+                    Modifier.verticalScroll(rememberScrollState())
+                },
+            )
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -90,7 +113,12 @@ fun SearchPage(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onNavigateBack) {
+            IconButton(
+                onClick = {
+                    focusManager.clearFocus(force = true)
+                    onNavigateBack()
+                },
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "返回",
@@ -101,12 +129,13 @@ fun SearchPage(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "搜索歌曲",
+                    modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "网易云和酷我会混排展示，并在结果里标注来源。",
+                    text = "聚合网易云与酷我；点歌后立即播放。",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextTertiary,
                 )
@@ -196,7 +225,10 @@ fun SearchPage(
                         SearchResultCard(
                             track = result,
                             isCurrentTrack = result.id == currentTrackId,
-                            onClick = { onSelectTrack(result) },
+                            onClick = {
+                                focusManager.clearFocus(force = true)
+                                onSelectTrack(result)
+                            },
                             onToggleFavorite = { onToggleFavorite(result) },
                         )
                     }
@@ -233,7 +265,7 @@ fun SearchPage(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SearchHintCard(
                         title = "开始搜索",
-                        body = "输入关键词后会混合展示网易云和酷我结果，并直接加入当前播放器上下文。",
+                        body = "点选一首会立即播放，并把本次搜索结果作为接下来的播放队列。",
                     )
                 }
             }
@@ -342,7 +374,9 @@ fun SearchHintCard(
     body: String,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
         shape = RoundedCornerShape(24.dp),
         color = SurfaceSecondary.copy(alpha = 0.72f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
@@ -399,7 +433,15 @@ fun SearchResultCard(
                 color = if (isCurrentTrack) AccentMint.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f),
                 shape = shape,
             )
-            .clickable(onClick = onClick)
+            .semantics {
+                selected = isCurrentTrack
+                stateDescription = if (isCurrentTrack) "正在播放" else "可播放"
+            }
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "播放 ${track.title}",
+                onClick = onClick,
+            )
             .padding(horizontal = 18.dp, vertical = 16.dp),
     ) {
         Row(
@@ -448,7 +490,11 @@ fun SearchResultCard(
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                 ) {
                     Text(
-                        text = track.source.label,
+                        text = if (isCurrentTrack) {
+                            "${track.source.label} · 正在播放"
+                        } else {
+                            track.source.label
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isCurrentTrack) AccentMint else TextSecondary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -471,12 +517,19 @@ fun SearchResultCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable(onClick = onToggleFavorite),
+                            .semantics {
+                                contentDescription = "收藏 ${track.title}"
+                            }
+                            .toggleable(
+                                value = track.isFavorite,
+                                role = Role.Checkbox,
+                                onValueChange = { onToggleFavorite() },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = if (track.isFavorite) "取消收藏" else "加入收藏",
+                            contentDescription = null,
                             tint = if (track.isFavorite) FavoriteRed else TextSecondary,
                             modifier = Modifier.size(20.dp),
                         )
