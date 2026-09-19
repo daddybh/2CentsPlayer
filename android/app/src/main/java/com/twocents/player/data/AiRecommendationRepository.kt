@@ -4,6 +4,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -21,6 +24,11 @@ class AiRecommendationRepository(
             limitPerSource = limit,
         )
     },
+    /**
+     * 网易热门歌曲池：与用户口味画像一起提供给 DeepSeek 做相似度挑选。
+     * 默认空实现，生产环境由 NeteaseHotSongsRepository 注入。
+     */
+    private val hotSongsProvider: suspend (Int) -> List<Track> = { emptyList() },
 ) : RadioCandidateSource {
     fun requestRecommendations(
         settings: AiServiceConfig,
@@ -92,7 +100,7 @@ class AiRecommendationRepository(
         }
     }
 
-    override fun requestRadioCandidates(
+    override suspend fun requestRadioCandidates(
         settings: AiServiceConfig,
         request: RadioRecommendationRequest,
     ): List<AiSuggestedTrack> {
@@ -100,27 +108,25 @@ class AiRecommendationRepository(
             throw IOException("AI 配置不完整，请先填写接口地址、模型和 Access Key。")
         }
 
-        val firstResponse = requestChatCompletionResponse(
-            settings = settings,
-            messages = JSONArray()
-                .put(
-                    JSONObject()
-                        .put("role", "system")
-                        .put("content", buildRadioToolSystemPrompt(request)),
-                )
-                .put(
-                        JSONObject()
-                            .put("role", "user")
-                            .put("content", buildRadioToolUserPrompt(request)),
-                    ),
-            tools = buildSearchToolDefinitions(),
-            toolChoice = "required",
-        )
-        val firstContent = extractAssistantContent(firstResponse)
+        return coroutineScope {
+            // 并发拉取：网易热门池 + 基于口味画像的本地搜索候选。
+            val hotPoolDeferred = async(Dispatchers.IO) { loadHotCandidatePool() }
+            val searchPoolDeferred = async(Dispatchers.IO) { loadLocalSearchPool(request) }
 
-        (parseSearchToolCallFromResponse(firstResponse) ?: parseSearchToolCall(firstContent))?.let { toolCall ->
-            val toolResult = runBlockingSearchTool(toolCall)
-            val secondContent = requestChatCompletion(
+            val searchPool = searchPoolDeferred.await()
+            val hotPool = hotPoolDeferred.await()
+            val blockedTrackIds = request.negativeTrackIds + request.avoidTrackIds
+            val eligibleSearch = searchPool.eligibleCandidates(blockedTrackIds, request.avoidTrackKeys)
+            val eligibleHot = hotPool.eligibleCandidates(blockedTrackIds, request.avoidTrackKeys)
+            val combinedCandidates = eligibleSearch + eligibleHot
+            val combinedTrackByCandidateId = searchPool.trackByCandidateId + hotPool.trackByCandidateId
+            val eligibleCandidateIds = combinedCandidates.mapTo(hashSetOf()) { it.candidateId }
+
+            if (combinedCandidates.isEmpty()) {
+                return@coroutineScope requestDirectRecommendations(settings, request)
+            }
+
+            val selectionContent = requestChatCompletion(
                 settings = settings,
                 messages = JSONArray()
                     .put(
@@ -131,13 +137,14 @@ class AiRecommendationRepository(
                     .put(
                         JSONObject()
                             .put("role", "user")
-                            .put("content", buildRadioSelectionUserPrompt(request, toolResult.candidates)),
+                            .put("content", buildRadioSelectionUserPrompt(request, combinedCandidates)),
                     ),
             )
 
-            return parseToolSelectedTracks(secondContent)
+            parseToolSelectedTracks(selectionContent)
                 .mapNotNull { selected ->
-                    val track = toolResult.trackByCandidateId[selected.candidateId] ?: return@mapNotNull null
+                    if (selected.candidateId !in eligibleCandidateIds) return@mapNotNull null
+                    val track = combinedTrackByCandidateId[selected.candidateId] ?: return@mapNotNull null
                     AiSuggestedTrack(
                         title = track.title,
                         artist = track.artist,
@@ -148,9 +155,112 @@ class AiRecommendationRepository(
                 }
                 .take(request.rawCandidateLimit)
         }
-
-        return parseRecommendations(firstContent).take(request.rawCandidateLimit)
     }
+
+    /** 单次调用兜底：本地候选池为空时，直接让模型按口味给出歌名/歌手，再由引擎解析成真实歌曲。 */
+    private fun requestDirectRecommendations(
+        settings: AiServiceConfig,
+        request: RadioRecommendationRequest,
+    ): List<AiSuggestedTrack> {
+        val content = requestChatCompletion(
+            settings = settings,
+            messages = JSONArray()
+                .put(
+                    JSONObject()
+                        .put("role", "system")
+                        .put("content", buildRadioSystemPrompt(request)),
+                )
+                .put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", buildRadioUserPrompt(request)),
+                ),
+        )
+        return parseRecommendations(content).take(request.rawCandidateLimit)
+    }
+
+    private suspend fun loadLocalSearchPool(request: RadioRecommendationRequest): CandidatePool {
+        val queries = buildLocalSearchQueries(request)
+        if (queries.isEmpty()) return CandidatePool(emptyList(), emptyMap())
+
+        val candidates = mutableListOf<SearchToolCandidate>()
+        val trackByCandidateId = mutableMapOf<String, Track>()
+        val seenTrackKeys = mutableSetOf<String>()
+        var candidateIndex = 0
+
+        queries.forEach { query ->
+            val result = runCatching {
+                searchTool.search(query = query, limit = LOCAL_SEARCH_LIMIT)
+            }.getOrElse { SearchToolResult(emptyList(), emptyMap()) }
+            result.candidates.forEach candidateLoop@ { candidate ->
+                val track = result.trackByCandidateId[candidate.candidateId] ?: return@candidateLoop
+                val key = track.radioStableTrackKey().ifBlank { track.id }
+                if (!seenTrackKeys.add(key)) return@candidateLoop
+                candidateIndex += 1
+                val candidateId = "cand_$candidateIndex"
+                candidates += candidate.copy(candidateId = candidateId)
+                trackByCandidateId[candidateId] = track
+            }
+        }
+        return CandidatePool(candidates, trackByCandidateId)
+    }
+
+    /**
+     * 用口味画像里偏爱的歌手拼本地搜索词（最多 2 个），不足时用收藏种子歌手补足。
+     * 取代原先“再花一次 LLM 调用决定搜索词”的做法。
+     */
+    private fun buildLocalSearchQueries(request: RadioRecommendationRequest): List<String> {
+        val likedArtists = request.tasteProfile.artists.asSequence()
+            .filter { it.name.isNotBlank() && it.positiveScore > it.negativeScore }
+            .sortedWith(
+                compareByDescending<TasteArtistStat> { it.positiveScore - it.negativeScore }
+                    .thenByDescending { it.lastUpdatedMs },
+            )
+            .map { it.name }
+        val seedArtists = request.favoriteSeeds.asSequence()
+            .map { seed -> seed.artist.split(',', '、', '/', '&').firstOrNull().orEmpty().trim() }
+            .filter { it.isNotBlank() }
+        return (likedArtists + seedArtists)
+            .distinct()
+            .take(MAX_LOCAL_SEARCH_QUERIES)
+            .toList()
+    }
+
+    private suspend fun loadHotCandidatePool(): CandidatePool {
+        val tracks = runCatching { hotSongsProvider(HOT_POOL_LIMIT) }.getOrDefault(emptyList())
+        if (tracks.isEmpty()) return CandidatePool(emptyList(), emptyMap())
+
+        val candidates = tracks.take(HOT_POOL_LIMIT).mapIndexed { index, track ->
+            SearchToolCandidate(
+                candidateId = "hot_${index + 1}",
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                source = "netease-hot",
+                durationMs = track.durationMs,
+            )
+        }
+        val trackByCandidateId = candidates.zip(tracks).associate { (candidate, track) ->
+            candidate.candidateId to track
+        }
+        return CandidatePool(candidates, trackByCandidateId)
+    }
+
+    private fun CandidatePool.eligibleCandidates(
+        blockedTrackIds: Set<String>,
+        avoidTrackKeys: Set<String>,
+    ): List<SearchToolCandidate> {
+        return candidates.filter { candidate ->
+            val track = trackByCandidateId[candidate.candidateId] ?: return@filter false
+            track.id !in blockedTrackIds && track.radioStableTrackKey() !in avoidTrackKeys
+        }
+    }
+
+    private data class CandidatePool(
+        val candidates: List<SearchToolCandidate>,
+        val trackByCandidateId: Map<String, Track>,
+    )
 
     private fun buildSystemPrompt(limit: Int): String = """
         你是一个音乐推荐助手。
@@ -196,61 +306,34 @@ class AiRecommendationRepository(
         JSON 格式必须为：
         {"recommendations":[{"title":"歌曲名","artist":"歌手名","reason":"一句中文推荐理由","bucket":"safe|adjacent|surprise"}]}
         规则：
-        1. 结合用户提供的种子和正负反馈进行推荐。
-        2. 避开用户指定的 track ids 与 artist keys。
-        3. reason 必须是简短中文，一句即可。
-    """.trimIndent()
-
-    private fun buildRadioToolSystemPrompt(request: RadioRecommendationRequest): String = """
-        你是一个探索电台候选生成助手。
-        目标桶位为 safe=${request.waveTargets.safeCount} adjacent=${request.waveTargets.adjacentCount} surprise=${request.waveTargets.surpriseCount}。
-        你这一步不能直接返回歌曲结果。
-        你必须先决定是否调用一次搜索工具 `search_tracks(query, limit)`。
-        本轮最多只能调用一次搜索工具。
-        如果调用工具，请只返回 JSON：
-        {"tool":"search_tracks","arguments":{"query":"搜索词","limit":${request.rawCandidateLimit}}}
-        如果你确信无需调用工具，也只能直接返回最终 recommendations JSON。
-        不要 Markdown，不要解释，不要代码块。
+        1. 如果用户消息包含【长期口味画像】，必须优先参考其中的长期偏好。
+        2. 结合用户提供的种子和正负反馈进行推荐。
+        3. 避开用户指定的 track ids 与 artist keys。
+        4. reason 必须是简短中文，一句即可。
     """.trimIndent()
 
     private fun buildRadioUserPrompt(request: RadioRecommendationRequest): String {
         val favoriteSeedLines = request.favoriteSeeds.toPromptLines(MAX_PROMPT_FAVORITES)
+        val tasteProfileLines = request.tasteProfile.toPromptLines()
 
         return """
             Favorite seeds:
             ${favoriteSeedLines.ifBlank { "none" }}
-            
-            Positive track ids:
-            ${request.positiveTrackIds.joinToString(", ").ifBlank { "none" }}
-            
-            Negative track ids:
-            ${request.negativeTrackIds.joinToString(", ").ifBlank { "none" }}
-            
-            Avoid track ids:
-            ${request.avoidTrackIds.joinToString(", ").ifBlank { "none" }}
-            
-            Avoid artist keys:
-            ${request.avoidArtistKeys.joinToString(", ").ifBlank { "none" }}
-        """.trimIndent()
-    }
 
-    private fun buildRadioToolUserPrompt(request: RadioRecommendationRequest): String {
-        val favoriteSeedLines = request.favoriteSeeds.toPromptLines(MAX_PROMPT_FAVORITES)
-        return """
-            请基于下面信息生成一次搜索工具调用，目标是找到高命中率、正式发行、主流可搜索的歌曲候选。
-            
-            Favorite seeds:
-            ${favoriteSeedLines.ifBlank { "none" }}
-            
+            ${tasteProfileLines.ifBlank { "【长期口味画像】（暂无，样本不足）" }}
+
             Positive track ids:
             ${request.positiveTrackIds.joinToString(", ").ifBlank { "none" }}
-            
+
             Negative track ids:
             ${request.negativeTrackIds.joinToString(", ").ifBlank { "none" }}
-            
+
             Avoid track ids:
             ${request.avoidTrackIds.joinToString(", ").ifBlank { "none" }}
-            
+
+            Avoid normalized track keys:
+            ${request.avoidTrackKeys.joinToString(", ").ifBlank { "none" }}
+
             Avoid artist keys:
             ${request.avoidArtistKeys.joinToString(", ").ifBlank { "none" }}
         """.trimIndent()
@@ -260,6 +343,8 @@ class AiRecommendationRepository(
         你是一个探索电台候选选择助手。
         现在你只能从候选集中选择结果，不能编造新歌，不能调用第二次工具。
         目标桶位为 safe=${request.waveTargets.safeCount} adjacent=${request.waveTargets.adjacentCount} surprise=${request.waveTargets.surpriseCount}。
+        候选集包含网易热门榜单歌曲（来源标注 netease-hot）与搜索候选，请从中挑选与用户长期口味最相似的歌曲。
+        挑选时优先满足用户消息中【长期口味画像】的长期偏好，同时遵守负向信号。
         只返回 JSON：
         {"recommendations":[{"candidateId":"cand_1","reason":"一句中文理由","bucket":"safe|adjacent|surprise"}]}
         不要 Markdown，不要解释，不要代码块。
@@ -276,6 +361,8 @@ class AiRecommendationRepository(
                 append(candidate.title)
                 append(" - ")
                 append(candidate.artist)
+                append(" | Track ID: ")
+                append(candidate.trackId)
                 if (candidate.album.isNotBlank()) {
                     append(" | 专辑: ")
                     append(candidate.album)
@@ -284,12 +371,32 @@ class AiRecommendationRepository(
                 append(candidate.source)
             }
         }
+        val tasteProfileLines = request.tasteProfile.toPromptLines()
         return """
-            下面是搜索工具返回的真实候选，请只从中挑选：
+            请根据收藏种子和偏好判断候选适合程度，而不是仅按搜索结果顺序选择。
+
+            ${tasteProfileLines.ifBlank { "【长期口味画像】（暂无，样本不足）" }}
+
+            Favorite seeds:
+            ${request.favoriteSeeds.toPromptLines(MAX_PROMPT_FAVORITES).ifBlank { "none" }}
+
+            Positive artist keys:
+            ${request.positiveArtistKeys.joinToString(", ").ifBlank { "none" }}
+
+            Negative artist keys (降低优先级，不代表禁止):
+            ${request.negativeArtistKeys.joinToString(", ").ifBlank { "none" }}
+
+            Current exploration state: ${request.boundaryState}
+            safe 表示贴近种子，adjacent 表示相邻风格，surprise 表示有依据的新方向。
+
+            下面是本地搜索与网易热榜返回的真实候选，请只从中挑选：
             $candidateLines
             
             Avoid track ids:
             ${request.avoidTrackIds.joinToString(", ").ifBlank { "none" }}
+
+            Avoid normalized track keys:
+            ${request.avoidTrackKeys.joinToString(", ").ifBlank { "none" }}
             
             Avoid artist keys:
             ${request.avoidArtistKeys.joinToString(", ").ifBlank { "none" }}
@@ -404,49 +511,6 @@ class AiRecommendationRepository(
         return parseToolSelectedTracks(rawContent)
     }
 
-    private fun parseSearchToolCall(rawContent: String): SearchToolCall? {
-        val normalizedContent = rawContent
-            .trim()
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
-
-        val payload = sequenceOf(
-            normalizedContent,
-            extractJsonObject(normalizedContent),
-        ).mapNotNull { candidate ->
-            candidate?.takeIf { it.isNotBlank() }?.let {
-                runCatching { JSONObject(it) }.getOrNull()
-            }
-        }.firstOrNull() ?: return null
-
-        if (payload.optString("tool").trim() != "search_tracks") return null
-        val args = payload.optJSONObject("arguments") ?: return null
-        val query = args.optString("query").trim()
-        if (query.isBlank()) return null
-        val limit = args.optInt("limit").takeIf { it > 0 } ?: 4
-        return SearchToolCall(
-            query = query,
-            limit = limit,
-        )
-    }
-
-    private fun parseSearchToolCallFromResponse(root: JSONObject): SearchToolCall? {
-        val choices = root.optJSONArray("choices") ?: return null
-        val message = choices.optJSONObject(0)?.optJSONObject("message") ?: return null
-        val toolCalls = message.optJSONArray("tool_calls") ?: return null
-        val toolCall = toolCalls.optJSONObject(0) ?: return null
-        val function = toolCall.optJSONObject("function") ?: return null
-        if (function.optString("name").trim() != "search_tracks") return null
-
-        val argsJson = runCatching { JSONObject(function.optString("arguments")) }.getOrNull() ?: return null
-        val query = argsJson.optString("query").trim()
-        if (query.isBlank()) return null
-        val limit = argsJson.optInt("limit").takeIf { it > 0 } ?: 4
-        return SearchToolCall(query = query, limit = limit)
-    }
-
     private fun parseToolSelectedTracks(rawContent: String): List<ToolSelectedTrack> {
         val normalizedContent = rawContent
             .trim()
@@ -499,14 +563,10 @@ class AiRecommendationRepository(
     private fun requestChatCompletion(
         settings: AiServiceConfig,
         messages: JSONArray,
-        tools: JSONArray? = null,
-        toolChoice: String? = null,
     ): String {
         val root = requestChatCompletionResponse(
             settings = settings,
             messages = messages,
-            tools = tools,
-            toolChoice = toolChoice,
         )
         return extractAssistantContent(root).ifBlank {
             throw IOException("AI 接口没有返回推荐内容。")
@@ -516,15 +576,16 @@ class AiRecommendationRepository(
     private fun requestChatCompletionResponse(
         settings: AiServiceConfig,
         messages: JSONArray,
-        tools: JSONArray? = null,
-        toolChoice: String? = null,
     ): JSONObject {
         val requestBody = JSONObject()
             .put("model", settings.model.trim())
             .put("stream", false)
             .put("messages", messages)
-        if (tools != null) requestBody.put("tools", tools)
-        if (toolChoice != null) requestBody.put("tool_choice", toolChoice)
+        if (settings.isDeepSeek) {
+            // 关闭思考模式：DeepSeek 思考模型在候选挑选上会生成大量 reasoning（实测 7300 字、
+            // 21s）；关闭后降到 ~2s，输出 JSON 质量不变。
+            requestBody.put("thinking", JSONObject().put("type", "disabled"))
+        }
 
         val networkRequest = Request.Builder()
             .url(settings.chatCompletionsUrl())
@@ -553,50 +614,6 @@ class AiRecommendationRepository(
         }
     }
 
-    private fun runBlockingSearchTool(call: SearchToolCall): SearchToolResult {
-        return kotlinx.coroutines.runBlocking {
-            searchTool.search(
-                query = call.query,
-                limit = call.limit,
-            )
-        }
-    }
-
-    private fun buildSearchToolDefinitions(): JSONArray {
-        return JSONArray().put(
-            JSONObject()
-                .put("type", "function")
-                .put(
-                    "function",
-                    JSONObject()
-                        .put("name", "search_tracks")
-                        .put("description", "Search tracks using the app's existing multi-source search system")
-                        .put(
-                            "parameters",
-                            JSONObject()
-                                .put("type", "object")
-                                .put(
-                                    "properties",
-                                    JSONObject()
-                                        .put(
-                                            "query",
-                                            JSONObject()
-                                                .put("type", "string")
-                                                .put("description", "A concise search query for songs or artists"),
-                                        )
-                                        .put(
-                                            "limit",
-                                            JSONObject()
-                                                .put("type", "integer")
-                                                .put("description", "Maximum number of compact candidates to return"),
-                                        ),
-                                )
-                                .put("required", JSONArray().put("query").put("limit")),
-                        ),
-                ),
-        )
-    }
-
     private fun extractErrorMessage(
         rawBody: String,
         code: Int,
@@ -621,6 +638,9 @@ class AiRecommendationRepository(
 
     private companion object {
         const val JSON_MEDIA_TYPE = "application/json"
+        const val HOT_POOL_LIMIT = 60
+        const val LOCAL_SEARCH_LIMIT = 8
+        const val MAX_LOCAL_SEARCH_QUERIES = 2
         const val MAX_PROMPT_FAVORITES = 30
         const val MAX_PROMPT_SKIPPED_TRACKS = 20
         const val MAX_PROMPT_AVOID_TRACKS = 40

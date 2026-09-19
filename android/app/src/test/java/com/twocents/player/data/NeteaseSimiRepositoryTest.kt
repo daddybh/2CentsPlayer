@@ -1,12 +1,17 @@
 package com.twocents.player.data
 
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class NeteaseSimiRepositoryTest {
     private lateinit var server: MockWebServer
@@ -24,19 +29,31 @@ class NeteaseSimiRepositoryTest {
 
     @Test
     fun requestRadioCandidates_collectsDeterministicQuotaFromEachSeedAndMergesEvidence() {
-        server.enqueue(simiResponse(song("shared", "Shared"), song("a", "A")))
-        server.enqueue(simiResponse(song("shared", "Shared"), song("b", "B")))
-        server.enqueue(simiResponse(song("c", "C"), song("d", "D")))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.songId()) {
+                    "seed-1" -> simiResponse(song("shared", "Shared"), song("a", "A"))
+                    "seed-2" -> simiResponse(song("shared", "Shared"), song("b", "B"))
+                    "seed-3" -> simiResponse(song("c", "C"), song("d", "D"))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
         val repository = NeteaseSimiRepository(endpoint = server.url("/simi").toString())
         val request = requestWithSeeds("seed-1", "seed-2", "seed-3")
 
-        val result = repository.requestRadioCandidates(AiServiceConfig(), request)
+        val result = runBlocking {
+            repository.requestRadioCandidates(AiServiceConfig(), request)
+        }
 
-        assertEquals(listOf("netease:shared", "netease:a", "netease:b", "netease:c", "netease:d"), result.map { it.resolvedTrack?.id })
+        assertEquals(listOf("netease:shared", "netease:c", "netease:a", "netease:b", "netease:d"), result.map { it.resolvedTrack?.id })
         assertEquals(setOf("netease:seed-1", "netease:seed-2"), result.first().matchedSeedIds)
         assertEquals(setOf("netease-simi"), result.first().retrievalSources)
         assertEquals("因为你喜欢「seed-1」", result.first().reason)
-        assertEquals(listOf("seed-1", "seed-2", "seed-3"), (0 until 3).map { server.takeRequest().body.readUtf8().substringAfter("songid=").substringBefore('&') })
+        assertEquals(
+            setOf("seed-1", "seed-2", "seed-3"),
+            (0 until 3).map { server.takeRequest().songId() }.toSet(),
+        )
     }
 
     @Test
@@ -59,17 +76,18 @@ class NeteaseSimiRepositoryTest {
             avoidArtistKeys = setOf("artist recent"),
         )
 
-        val result = repository.requestRadioCandidates(AiServiceConfig(), request)
+        val result = runBlocking {
+            repository.requestRadioCandidates(AiServiceConfig(), request)
+        }
 
-        assertTrue(result.isEmpty())
+        assertEquals(listOf("netease:recent"), result.map { it.resolvedTrack?.id })
         assertTrue(
             logger.messages.any {
                 "raw=3" in it &&
                     "duplicate_in_queue=1" in it &&
                     "negative_feedback=1" in it &&
-                    "recent_artist=1" in it &&
-                    "accepted=0" in it &&
-                    "yield=0%" in it
+                    "recent_artist_penalized=1" in it &&
+                    "accepted=1" in it
             },
         )
     }
@@ -79,6 +97,7 @@ class NeteaseSimiRepositoryTest {
         server.enqueue(
             simiResponse(
                 song("negative", "Negative"),
+                song("cross-source", "Cross Source"),
                 song("allowed", "Allowed"),
             ),
         )
@@ -86,13 +105,77 @@ class NeteaseSimiRepositoryTest {
         val request = requestWithSeeds("seed-1").copy(
             rawCandidateLimit = 1,
             negativeTrackIds = setOf("netease:negative"),
+            avoidTrackKeys = setOf("crosssource::artistcrosssource"),
         )
 
-        val result = repository.requestRadioCandidates(AiServiceConfig(), request)
+        val result = runBlocking {
+            repository.requestRadioCandidates(AiServiceConfig(), request)
+        }
         val requestBody = server.takeRequest().body.readUtf8()
 
         assertEquals(listOf("netease:allowed"), result.map { it.resolvedTrack?.id })
-        assertTrue("limit=4" in requestBody)
+        assertTrue("limit=20" in requestBody)
+    }
+
+    @Test
+    fun requestRadioCandidates_reusesCachedCandidatePoolForSameSeed() {
+        server.enqueue(simiResponse(song("one", "One"), song("two", "Two")))
+        val repository = NeteaseSimiRepository(endpoint = server.url("/simi").toString())
+        val request = requestWithSeeds("seed-1")
+
+        val first = runBlocking {
+            repository.requestRadioCandidates(AiServiceConfig(), request)
+        }
+        val second = runBlocking {
+            repository.requestRadioCandidates(AiServiceConfig(), request)
+        }
+
+        assertEquals(first, second)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun requestRadioCandidates_shortCachesEmptyResponseToAvoidImmediateRetry() {
+        server.enqueue(MockResponse().setResponseCode(503))
+        val repository = NeteaseSimiRepository(endpoint = server.url("/simi").toString())
+        val request = requestWithSeeds("seed-1")
+
+        val first = runBlocking {
+            repository.requestRadioCandidates(AiServiceConfig(), request)
+        }
+        val second = runBlocking {
+            repository.requestRadioCandidates(AiServiceConfig(), request)
+        }
+
+        assertTrue(first.isEmpty())
+        assertTrue(second.isEmpty())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun requestRadioCandidates_fetchesSeedPoolsConcurrently() {
+        val allRequestsArrived = CountDownLatch(3)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                allRequestsArrived.countDown()
+                if (!allRequestsArrived.await(2, TimeUnit.SECONDS)) {
+                    return MockResponse().setResponseCode(503)
+                }
+                val id = request.songId()
+                return simiResponse(song("result-$id", "Result $id"))
+            }
+        }
+        val repository = NeteaseSimiRepository(endpoint = server.url("/simi").toString())
+
+        val result = runBlocking {
+            repository.requestRadioCandidates(
+                AiServiceConfig(),
+                requestWithSeeds("seed-1", "seed-2", "seed-3"),
+            )
+        }
+
+        assertEquals(3, result.size)
+        assertEquals(3, server.requestCount)
     }
 
     private fun requestWithSeeds(vararg ids: String): RadioRecommendationRequest {
@@ -124,6 +207,10 @@ class NeteaseSimiRepositoryTest {
 
     private fun song(id: String, title: String): String {
         return """{"id":"$id","name":"$title","artists":[{"name":"Artist $title"}],"album":{"name":"Album","picUrl":""},"duration":180000}"""
+    }
+
+    private fun RecordedRequest.songId(): String {
+        return body.clone().readUtf8().substringAfter("songid=").substringBefore('&')
     }
 
     private class RecordingLogger : RadioDiagnosticLogger {

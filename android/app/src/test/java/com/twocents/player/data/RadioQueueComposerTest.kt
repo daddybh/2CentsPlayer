@@ -49,12 +49,57 @@ class RadioQueueComposerTest {
         assertEquals(candidates.map { it.recommendation.track.id }.toSet(), result.map { it.recommendation.track.id }.toSet())
     }
 
+    @Test
+    fun compose_coversDifferentSeedClustersBeforeRepeatingTheAnchorSeed() {
+        val composer = RadioQueueComposer()
+        val candidates = listOf(
+            candidate("seed-1-a", "Artist A", RadioCandidateBucket.SAFE, score = 100, matchedSeedIds = setOf("seed-1")),
+            candidate("seed-1-b", "Artist B", RadioCandidateBucket.SAFE, score = 95, matchedSeedIds = setOf("seed-1")),
+            candidate("seed-1-c", "Artist C", RadioCandidateBucket.SAFE, score = 90, matchedSeedIds = setOf("seed-1")),
+            candidate("seed-2-a", "Artist D", RadioCandidateBucket.SAFE, score = 80, matchedSeedIds = setOf("seed-2")),
+            candidate("seed-2-b", "Artist F", RadioCandidateBucket.SAFE, score = 75, matchedSeedIds = setOf("seed-2")),
+            candidate("seed-3-a", "Artist E", RadioCandidateBucket.SAFE, score = 70, matchedSeedIds = setOf("seed-3")),
+            candidate("seed-3-b", "Artist G", RadioCandidateBucket.SAFE, score = 65, matchedSeedIds = setOf("seed-3")),
+        )
+
+        val result = composer.compose(
+            existingQueue = emptyList(),
+            candidates = candidates,
+            boundaryState = RadioBoundaryState.BALANCED,
+        )
+
+        assertEquals(
+            listOf("seed-1-a", "seed-2-a", "seed-3-a", "seed-1-b", "seed-2-b", "seed-3-b"),
+            result.map { it.recommendation.track.id },
+        )
+    }
+
+    @Test
+    fun compose_doesNotForceSeedCoverageWhenCandidateQualityGapIsTooLarge() {
+        val composer = RadioQueueComposer()
+        val candidates = listOf(
+            candidate("strong-1", "Artist 1", RadioCandidateBucket.SAFE, score = 100, matchedSeedIds = setOf("seed-1")),
+            candidate("strong-2", "Artist 2", RadioCandidateBucket.SAFE, score = 95, matchedSeedIds = setOf("seed-1")),
+            candidate("strong-3", "Artist 3", RadioCandidateBucket.SAFE, score = 90, matchedSeedIds = setOf("seed-1")),
+            candidate("weak", "Artist 4", RadioCandidateBucket.SAFE, score = 20, matchedSeedIds = setOf("seed-2")),
+        )
+
+        val result = composer.compose(
+            existingQueue = emptyList(),
+            candidates = candidates,
+            boundaryState = RadioBoundaryState.BALANCED,
+        )
+
+        assertEquals(listOf("strong-1", "strong-2", "strong-3"), result.take(3).map { it.recommendation.track.id })
+    }
+
     private fun candidate(
         id: String,
         artist: String,
         bucket: RadioCandidateBucket,
         audioUrl: String = "https://audio.example/$id.mp3",
         score: Int = 0,
+        matchedSeedIds: Set<String> = emptySet(),
     ): RadioResolvedCandidate {
         return RadioResolvedCandidate(
             recommendation = recommendation(
@@ -65,6 +110,7 @@ class RadioQueueComposerTest {
             bucket = bucket,
             score = score,
             stableKey = id,
+            matchedSeedIds = matchedSeedIds,
         )
     }
 

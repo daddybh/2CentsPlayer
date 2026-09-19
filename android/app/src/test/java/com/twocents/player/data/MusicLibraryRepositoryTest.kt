@@ -3,6 +3,7 @@ package com.twocents.player.data
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicLibraryRepositoryTest {
@@ -118,6 +119,33 @@ class MusicLibraryRepositoryTest {
     }
 
     @Test
+    fun resolveFirstPlayableWindow_skipsSlowFallbackWhenPrimaryAlreadyHasPlayableTrack() {
+        val first = track(source = TrackSource.NETEASE, sourceId = "1")
+        val second = track(source = TrackSource.NETEASE, sourceId = "2")
+        val netease = FakeMusicSourceRepository(
+            source = TrackSource.NETEASE,
+            resolveMap = mapOf("1" to "https://netease.example/1.mp3"),
+        )
+        val kuwo = FakeMusicSourceRepository(
+            source = TrackSource.KUWO,
+            bestMatch = track(source = TrackSource.KUWO, sourceId = "22"),
+            resolveMap = mapOf("22" to "https://kuwo.example/22.mp3"),
+        )
+        val repository = MusicLibraryRepository(
+            neteaseRepository = netease,
+            kuwoRepository = kuwo,
+        )
+
+        val result = runBlocking {
+            repository.resolveFirstPlayableWindow(listOf(first, second))
+        }
+
+        assertEquals("https://netease.example/1.mp3", result[0].audioUrl)
+        assertTrue(result[1].audioUrl.isBlank())
+        assertEquals(0, kuwo.findBestMatchCallCount)
+    }
+
+    @Test
     fun fetchLyrics_fallsBackToAlternateSourceWhenPrimarySourceReturnsBlank() {
         val neteaseTrack = track(source = TrackSource.NETEASE, sourceId = "1", title = "晴天", artist = "周杰伦")
         val kuwoMatch = track(source = TrackSource.KUWO, sourceId = "9", title = "晴天", artist = "周杰伦")
@@ -216,6 +244,9 @@ class MusicLibraryRepositoryTest {
         private val lyricsById: Map<String, String?> = emptyMap(),
         private val bestMatch: Track? = null,
     ) : MusicSourceRepository {
+        var findBestMatchCallCount: Int = 0
+            private set
+
         override fun searchTracks(
             keyword: String,
             limit: Int,
@@ -225,7 +256,10 @@ class MusicLibraryRepositoryTest {
         override fun findBestMatchTrack(
             title: String,
             artist: String,
-        ): Track? = bestMatch
+        ): Track? {
+            findBestMatchCallCount += 1
+            return bestMatch
+        }
 
         override fun fetchLyrics(track: Track): String? = lyricsById[track.sourceTrackId()]
 

@@ -54,7 +54,7 @@ class LastFmRepository(
         }
     }
 
-    override fun requestRadioCandidates(
+    override suspend fun requestRadioCandidates(
         settings: AiServiceConfig,
         request: RadioRecommendationRequest,
     ): List<AiSuggestedTrack> {

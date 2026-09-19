@@ -18,7 +18,10 @@ class AiRecommendationRepositoryTest {
     fun setUp() {
         server = MockWebServer()
         server.start()
-        repository = AiRecommendationRepository(client = OkHttpClient())
+        repository = AiRecommendationRepository(
+            client = OkHttpClient(),
+            searchTool = noOpSearchTool(),
+        )
     }
 
     @After
@@ -29,46 +32,16 @@ class AiRecommendationRepositoryTest {
     @Test
     fun requestRadioCandidates_postsWaveTargetsAndParsesBuckets() {
         server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setBody(
-                    """
-                    {
-                      "choices": [
-                        {
-                          "message": {
-                            "content": "{\"recommendations\":[{\"title\":\"Song A\",\"artist\":\"Artist A\",\"reason\":\"r1\",\"bucket\":\"adjacent\"},{\"title\":\"Song B\",\"artist\":\"Artist B\",\"reason\":\"r2\",\"bucket\":\"safe\"}]}"
-                          }
-                        }
-                      ]
-                    }
-                    """.trimIndent(),
-                ),
-        )
-
-        val settings = AiServiceConfig(
-            endpoint = server.url("/v1").toString(),
-            model = "gpt-test",
-            accessKey = "test-key",
-        )
-        val request = RadioRecommendationRequest(
-            boundaryState = RadioBoundaryState.BALANCED,
-            waveTargets = RadioWaveTargets(safeCount = 4, adjacentCount = 2, surpriseCount = 1),
-            rawCandidateLimit = 12,
-            favoriteSeeds = listOf(
-                Track(
-                    id = "seed-1",
-                    title = "Seed Song",
-                    artist = "Seed Artist",
-                ),
+            chatResponse(
+                "{\"recommendations\":[" +
+                    "{\"title\":\"Song A\",\"artist\":\"Artist A\",\"reason\":\"r1\",\"bucket\":\"adjacent\"}," +
+                    "{\"title\":\"Song B\",\"artist\":\"Artist B\",\"reason\":\"r2\",\"bucket\":\"safe\"}]}",
             ),
-            positiveTrackIds = setOf("pos-1"),
-            negativeTrackIds = setOf("neg-1"),
-            avoidTrackIds = setOf("avoid-1"),
-            avoidArtistKeys = setOf("artist-key-1"),
         )
 
-        val result = repository.requestRadioCandidates(settings, request)
+        val result = runBlocking {
+            repository.requestRadioCandidates(settings(), requestWithSeeds())
+        }
         val postedBody = server.takeRequest().body.readUtf8()
 
         assertTrue(postedBody.contains("safe=4 adjacent=2 surprise=1"))
@@ -77,6 +50,191 @@ class AiRecommendationRepositoryTest {
             listOf(RadioCandidateBucket.ADJACENT, RadioCandidateBucket.SAFE),
             result.map { it.bucket },
         )
+    }
+
+    @Test
+    fun requestRadioCandidates_includesReadableTasteProfileInPrompt() {
+        server.enqueue(
+            chatResponse("{\"recommendations\":[{\"title\":\"Song A\",\"artist\":\"Artist A\",\"reason\":\"r1\"}]}"),
+        )
+
+        val request = requestWithSeeds().copy(
+            tasteProfile = TasteProfile(
+                artists = listOf(
+                    TasteArtistStat(key = "zhoujielun", name = "周杰伦", positiveScore = 12, playCount = 8),
+                    TasteArtistStat(key = "noiseartist", name = "噪音歌手", negativeScore = 4),
+                ),
+                tracks = listOf(
+                    TasteTrackRef(key = "qingtian::zhoujielun", title = "晴天", artist = "周杰伦", positive = true),
+                ),
+            ),
+        )
+
+        runBlocking { repository.requestRadioCandidates(settings(), request) }
+        val postedBody = server.takeRequest().body.readUtf8()
+
+        assertTrue(postedBody.contains("长期口味画像"))
+        assertTrue(postedBody.contains("周杰伦"))
+        assertTrue(postedBody.contains("晴天 - 周杰伦"))
+        assertTrue(postedBody.contains("噪音歌手"))
+        assertTrue(postedBody.contains("不太接受的歌手"))
+    }
+
+    @Test
+    fun requestRadioCandidates_buildsLocalQueryFromTasteThenSelectsInOneCall() {
+        server.enqueue(
+            chatResponse(
+                "{\"recommendations\":[" +
+                    "{\"candidateId\":\"cand_1\",\"reason\":\"命中偏好\",\"bucket\":\"safe\"}," +
+                    "{\"candidateId\":\"cand_2\",\"reason\":\"相邻扩展\",\"bucket\":\"adjacent\"}]}",
+            ),
+        )
+
+        val searchedQueries = mutableListOf<String>()
+        val injectedSearchTool = AiSearchTool { query, _ ->
+            searchedQueries += query
+            MusicSearchPage(
+                tracks = listOf(
+                    Track(
+                        id = "netease:1",
+                        source = TrackSource.NETEASE,
+                        sourceId = "1",
+                        title = "晴天",
+                        artist = "周杰伦",
+                        album = "叶惠美",
+                        durationMs = 269_000L,
+                    ),
+                    Track(
+                        id = "kuwo:2",
+                        source = TrackSource.KUWO,
+                        sourceId = "2",
+                        title = "七里香",
+                        artist = "周杰伦",
+                        album = "七里香",
+                        durationMs = 301_000L,
+                    ),
+                ),
+                nextNeteaseOffset = 1,
+                nextKuwoOffset = 1,
+                canLoadMoreNetease = false,
+                canLoadMoreKuwo = false,
+            )
+        }
+        val repository = AiRecommendationRepository(
+            client = OkHttpClient(),
+            searchTool = injectedSearchTool,
+        )
+        val request = requestWithSeeds().copy(
+            tasteProfile = TasteProfile(
+                artists = listOf(
+                    TasteArtistStat(key = "周杰伦", name = "周杰伦", positiveScore = 20, playCount = 9),
+                ),
+            ),
+        )
+
+        val result = runBlocking {
+            repository.requestRadioCandidates(settings(), request)
+        }
+        val selectionBody = server.takeRequest().body.readUtf8()
+
+        // 本地搜索词直接来自口味画像（无第一次 LLM 调用）
+        assertEquals(listOf("周杰伦", "Seed Artist"), searchedQueries)
+        // 整个流程只发 1 次 LLM 请求
+        assertEquals(1, server.requestCount)
+        assertEquals(listOf("晴天", "七里香"), result.map { it.title })
+        assertTrue(selectionBody.contains("cand_1"))
+        assertTrue(selectionBody.contains("Track ID: netease:1"))
+        assertTrue(selectionBody.contains("长期口味画像"))
+    }
+
+    @Test
+    fun requestRadioCandidates_selectsFromNeteaseHotPoolUsingTaste() {
+        server.enqueue(
+            chatResponse(
+                "{\"recommendations\":[{\"candidateId\":\"hot_1\",\"reason\":\"同风格\",\"bucket\":\"safe\"}]}",
+            ),
+        )
+
+        val hotTracks = listOf(
+            Track(
+                id = "netease:hot1",
+                source = TrackSource.NETEASE,
+                sourceId = "hot1",
+                title = "晴天",
+                artist = "周杰伦",
+                album = "叶惠美",
+                durationMs = 269_000L,
+            ),
+            Track(
+                id = "netease:hot2",
+                source = TrackSource.NETEASE,
+                sourceId = "hot2",
+                title = "七里香",
+                artist = "周杰伦",
+                album = "七里香",
+                durationMs = 301_000L,
+            ),
+        )
+        val repository = AiRecommendationRepository(
+            client = OkHttpClient(),
+            searchTool = noOpSearchTool(),
+            hotSongsProvider = { hotTracks },
+        )
+        val request = requestWithSeeds().copy(
+            tasteProfile = TasteProfile(
+                artists = listOf(
+                    TasteArtistStat(key = "周杰伦", name = "周杰伦", positiveScore = 20, playCount = 9),
+                ),
+            ),
+        )
+
+        val result = runBlocking {
+            repository.requestRadioCandidates(settings(), request)
+        }
+        val selectionBody = server.takeRequest().body.readUtf8()
+
+        assertEquals(listOf("晴天"), result.map { it.title })
+        assertTrue(selectionBody.contains("netease-hot"))
+        assertTrue(selectionBody.contains("hot_1"))
+        assertTrue(selectionBody.contains("晴天"))
+        assertTrue(selectionBody.contains("周杰伦"))
+    }
+
+    @Test
+    fun requestRadioCandidates_fallsBackToDirectRecommendationsWhenAllLocalCandidatesBlocked() {
+        server.enqueue(
+            chatResponse("{\"recommendations\":[{\"title\":\"Song A\",\"artist\":\"Artist A\",\"reason\":\"fallback\"}]}"),
+        )
+
+        val blockedTrack = Track(
+            id = "netease:blocked",
+            source = TrackSource.NETEASE,
+            sourceId = "blocked",
+            title = "Blocked Song",
+            artist = "Blocked Artist",
+        )
+        val repository = AiRecommendationRepository(
+            client = OkHttpClient(),
+            searchTool = AiSearchTool { _, _ ->
+                MusicSearchPage(
+                    tracks = listOf(blockedTrack),
+                    nextNeteaseOffset = 1,
+                    nextKuwoOffset = 0,
+                    canLoadMoreNetease = false,
+                    canLoadMoreKuwo = false,
+                )
+            },
+        )
+        val request = requestWithSeeds().copy(
+            avoidTrackIds = setOf(blockedTrack.id),
+        )
+
+        val result = runBlocking {
+            repository.requestRadioCandidates(settings(), request)
+        }
+
+        assertEquals(listOf("Song A"), result.map { it.title })
+        assertEquals(1, server.requestCount)
     }
 
     @Test
@@ -140,207 +298,71 @@ class AiRecommendationRepositoryTest {
     }
 
     @Test
-    fun requestRadioCandidates_callsSearchToolThenReturnsChosenCandidates() {
+    fun requestRadioCandidates_disablesThinkingForDeepSeekModel() {
         server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setBody(
-                    """
-                    {
-                      "choices": [
-                        {
-                          "message": {
-                            "content": "{\"tool\":\"search_tracks\",\"arguments\":{\"query\":\"周杰伦 经典\",\"limit\":4}}"
-                          }
-                        }
-                      ]
-                    }
-                    """.trimIndent(),
-                ),
-        )
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setBody(
-                    """
-                    {
-                      "choices": [
-                        {
-                          "message": {
-                            "content": "{\"recommendations\":[{\"candidateId\":\"cand_1\",\"reason\":\"命中偏好\",\"bucket\":\"safe\"},{\"candidateId\":\"cand_2\",\"reason\":\"相邻扩展\",\"bucket\":\"adjacent\"}]}"
-                          }
-                        }
-                      ]
-                    }
-                    """.trimIndent(),
-                ),
+            chatResponse("{\"recommendations\":[{\"title\":\"Song A\",\"artist\":\"Artist A\",\"reason\":\"r\"}]}"),
         )
 
-        var toolCallCount = 0
-        val injectedSearchTool = AiSearchTool { query, limit ->
-            toolCallCount += 1
-            assertEquals("周杰伦 经典", query)
-            assertEquals(4, limit)
+        val settings = AiServiceConfig(
+            endpoint = server.url("/v1").toString(),
+            model = "deepseek-v4-flash",
+            accessKey = "test-key",
+        )
+        runBlocking { repository.requestRadioCandidates(settings, requestWithSeeds()) }
+        val body = server.takeRequest().body.readUtf8()
+
+        assertTrue(body.contains("\"thinking\":{\"type\":\"disabled\"}"))
+    }
+
+    @Test
+    fun requestRadioCandidates_keepsThinkingForNonDeepSeekModel() {
+        server.enqueue(
+            chatResponse("{\"recommendations\":[{\"title\":\"Song A\",\"artist\":\"Artist A\",\"reason\":\"r\"}]}"),
+        )
+
+        runBlocking { repository.requestRadioCandidates(settings(), requestWithSeeds()) }
+        val body = server.takeRequest().body.readUtf8()
+
+        assertTrue(!body.contains("\"thinking\""))
+    }
+
+    private fun settings(): AiServiceConfig {
+        return AiServiceConfig(
+            endpoint = server.url("/v1").toString(),
+            model = "gpt-test",
+            accessKey = "test-key",
+        )
+    }
+
+    private fun requestWithSeeds(): RadioRecommendationRequest {
+        return RadioRecommendationRequest(
+            boundaryState = RadioBoundaryState.BALANCED,
+            waveTargets = RadioWaveTargets(safeCount = 4, adjacentCount = 2, surpriseCount = 1),
+            rawCandidateLimit = 12,
+            favoriteSeeds = listOf(Track(id = "seed-1", title = "Seed Song", artist = "Seed Artist")),
+            positiveTrackIds = setOf("pos-1"),
+            negativeTrackIds = setOf("neg-1"),
+            avoidTrackIds = setOf("avoid-1"),
+            avoidArtistKeys = setOf("artist-key-1"),
+        )
+    }
+
+    private fun chatResponse(content: String): MockResponse {
+        val escaped = content.replace("\\", "\\\\").replace("\"", "\\\"")
+        return MockResponse()
+            .setResponseCode(200)
+            .setBody("{\"choices\":[{\"message\":{\"content\":\"$escaped\"}}]}")
+    }
+
+    private fun noOpSearchTool(): AiSearchTool {
+        return AiSearchTool { _, _ ->
             MusicSearchPage(
-                tracks = listOf(
-                    Track(
-                        id = "netease:1",
-                        source = TrackSource.NETEASE,
-                        sourceId = "1",
-                        title = "晴天",
-                        artist = "周杰伦",
-                        album = "叶惠美",
-                        durationMs = 269_000L,
-                    ),
-                    Track(
-                        id = "kuwo:2",
-                        source = TrackSource.KUWO,
-                        sourceId = "2",
-                        title = "七里香",
-                        artist = "周杰伦",
-                        album = "七里香",
-                        durationMs = 301_000L,
-                    ),
-                ),
-                nextNeteaseOffset = 1,
-                nextKuwoOffset = 1,
+                tracks = emptyList(),
+                nextNeteaseOffset = 0,
+                nextKuwoOffset = 0,
                 canLoadMoreNetease = false,
                 canLoadMoreKuwo = false,
             )
         }
-        val repository = AiRecommendationRepository(
-            client = OkHttpClient(),
-            searchTool = injectedSearchTool,
-        )
-        val settings = AiServiceConfig(
-            endpoint = server.url("/v1").toString(),
-            model = "gpt-test",
-            accessKey = "test-key",
-        )
-        val request = RadioRecommendationRequest(
-            boundaryState = RadioBoundaryState.BALANCED,
-            waveTargets = RadioWaveTargets(safeCount = 1, adjacentCount = 1, surpriseCount = 0),
-            rawCandidateLimit = 4,
-            favoriteSeeds = listOf(
-                Track(
-                    id = "seed-1",
-                    title = "Seed Song",
-                    artist = "Seed Artist",
-                ),
-            ),
-            positiveTrackIds = emptySet(),
-            negativeTrackIds = emptySet(),
-            avoidTrackIds = emptySet(),
-            avoidArtistKeys = emptySet(),
-        )
-
-        val result = repository.requestRadioCandidates(settings, request)
-        val firstRequestBody = server.takeRequest().body.readUtf8()
-        val secondRequestBody = server.takeRequest().body.readUtf8()
-
-        assertEquals(1, toolCallCount)
-        assertTrue(firstRequestBody.contains("\"tools\""))
-        assertTrue(firstRequestBody.contains("\"tool_choice\":\"required\""))
-        assertTrue(firstRequestBody.contains("search_tracks"))
-        assertTrue(secondRequestBody.contains("cand_1"))
-        assertTrue(secondRequestBody.contains("晴天"))
-        assertEquals(listOf("晴天", "七里香"), result.map { it.title })
-        assertEquals(listOf(RadioCandidateBucket.SAFE, RadioCandidateBucket.ADJACENT), result.map { it.bucket })
-    }
-
-    @Test
-    fun requestRadioCandidates_supportsNativeToolCallResponses() {
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setBody(
-                    """
-                    {
-                      "choices": [
-                        {
-                          "message": {
-                            "content": null,
-                            "tool_calls": [
-                              {
-                                "id": "call_1",
-                                "type": "function",
-                                "function": {
-                                  "name": "search_tracks",
-                                  "arguments": "{\"query\":\"周杰伦 经典\",\"limit\":4}"
-                                }
-                              }
-                            ]
-                          }
-                        }
-                      ]
-                    }
-                    """.trimIndent(),
-                ),
-        )
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setBody(
-                    """
-                    {
-                      "choices": [
-                        {
-                          "message": {
-                            "content": "{\"recommendations\":[{\"candidateId\":\"cand_1\",\"reason\":\"命中偏好\",\"bucket\":\"safe\"}]}"
-                          }
-                        }
-                      ]
-                    }
-                    """.trimIndent(),
-                ),
-        )
-
-        var toolCallCount = 0
-        val repository = AiRecommendationRepository(
-            client = OkHttpClient(),
-            searchTool = AiSearchTool { query, limit ->
-                toolCallCount += 1
-                assertEquals("周杰伦 经典", query)
-                assertEquals(4, limit)
-                MusicSearchPage(
-                    tracks = listOf(
-                        Track(
-                            id = "netease:1",
-                            source = TrackSource.NETEASE,
-                            sourceId = "1",
-                            title = "晴天",
-                            artist = "周杰伦",
-                            album = "叶惠美",
-                            durationMs = 269_000L,
-                        ),
-                    ),
-                    nextNeteaseOffset = 1,
-                    nextKuwoOffset = 0,
-                    canLoadMoreNetease = false,
-                    canLoadMoreKuwo = false,
-                )
-            },
-        )
-        val settings = AiServiceConfig(
-            endpoint = server.url("/v1").toString(),
-            model = "gpt-test",
-            accessKey = "test-key",
-        )
-        val request = RadioRecommendationRequest(
-            boundaryState = RadioBoundaryState.BALANCED,
-            waveTargets = RadioWaveTargets(safeCount = 1, adjacentCount = 0, surpriseCount = 0),
-            rawCandidateLimit = 4,
-            favoriteSeeds = emptyList(),
-            positiveTrackIds = emptySet(),
-            negativeTrackIds = emptySet(),
-            avoidTrackIds = emptySet(),
-            avoidArtistKeys = emptySet(),
-        )
-
-        val result = repository.requestRadioCandidates(settings, request)
-
-        assertEquals(1, toolCallCount)
-        assertEquals(listOf("晴天"), result.map { it.title })
-        assertEquals(listOf(RadioCandidateBucket.SAFE), result.map { it.bucket })
     }
 }

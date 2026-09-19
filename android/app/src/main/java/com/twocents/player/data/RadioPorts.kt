@@ -1,7 +1,7 @@
 package com.twocents.player.data
 
 interface RadioCandidateSource {
-    fun requestRadioCandidates(
+    suspend fun requestRadioCandidates(
         settings: AiServiceConfig,
         request: RadioRecommendationRequest,
     ): List<AiSuggestedTrack>

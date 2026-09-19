@@ -82,6 +82,11 @@ fun BindPlayer(
                     viewModel.onPlayerError("音频地址不可用，正在尝试恢复播放。")
                     return@LaunchedEffect
                 }
+                player.repeatMode = if (command.repeatQueue) {
+                    Player.REPEAT_MODE_ALL
+                } else {
+                    Player.REPEAT_MODE_OFF
+                }
                 player.playWhenReady = command.playWhenReady
                 player.setMediaItems(
                     playableQueue.map { it.toMediaItem() },

@@ -11,6 +11,7 @@ sealed interface PlayerCommand {
         val index: Int,
         val playWhenReady: Boolean,
         val startPositionMs: Long = 0L,
+        val repeatQueue: Boolean = true,
     ) : PlayerCommand
 
     data class SetPlayWhenReady(

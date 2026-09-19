@@ -1,5 +1,11 @@
 package com.twocents.player.data
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -14,7 +20,18 @@ class NeteaseSimiRepository(
         .build(),
     private val endpoint: String = SIMI_SONG_URL,
     private val logger: RadioDiagnosticLogger = NoOpRadioDiagnosticLogger,
+    private val clock: () -> Long = { System.currentTimeMillis() },
 ) : RadioCandidateSource {
+
+    private val candidateCache = object : LinkedHashMap<String, CachedCandidates>(
+        MAX_CACHED_SEEDS + 1,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, CachedCandidates>?,
+        ): Boolean = size > MAX_CACHED_SEEDS
+    }
 
     fun getSimiSongs(trackId: String, limit: Int = 20): List<AiSuggestedTrack> {
         if (trackId.isBlank()) return emptyList()
@@ -102,115 +119,177 @@ class NeteaseSimiRepository(
         }
     }
 
-    override fun requestRadioCandidates(
+    override suspend fun requestRadioCandidates(
         settings: AiServiceConfig,
         request: RadioRecommendationRequest,
-    ): List<AiSuggestedTrack> {
+    ): List<AiSuggestedTrack> = coroutineScope {
         val seeds = request.favoriteSeeds.mapNotNull { seed ->
             seed.neteaseTrackId()?.let { trackId -> seed to trackId }
         }.take(MAX_SEED_QUERIES)
-        if (seeds.isEmpty()) return emptyList()
+        if (seeds.isEmpty()) return@coroutineScope emptyList()
 
         val avoidTrackIds = request.avoidTrackIds
+        val avoidTrackKeys = request.avoidTrackKeys
         val negativeTrackIds = request.negativeTrackIds
         val avoidArtistKeys = request.avoidArtistKeys
 
-        val suggestionsByKey = linkedMapOf<String, AiSuggestedTrack>()
-        var seedsQueried = 0
-        var rawCount = 0
-        var duplicateInQueueCount = 0
-        var negativeFeedbackCount = 0
-        var recentArtistCount = 0
-        var mergedDuplicateCount = 0
-        val perSeedLimit = ((request.rawCandidateLimit + seeds.size - 1) / seeds.size)
-            .coerceAtLeast(MIN_PER_SEED_FETCH)
         val totalStart = System.currentTimeMillis()
         logger.debug("Netease simi: seeds=${seeds.size}, limit=${request.rawCandidateLimit}")
 
-        for ((seed, neteaseTrackId) in seeds) {
-            val seedStart = System.currentTimeMillis()
-            val similarTracks = runCatching {
-                getSimiSongs(
+        val fetchedSeeds = seeds.mapIndexed { seedIndex, (seed, neteaseTrackId) ->
+            async(Dispatchers.IO) {
+                currentCoroutineContext().ensureActive()
+                val seedStart = System.currentTimeMillis()
+                val (similarTracks, cacheHit) = runCatching {
+                    loadCandidatePool(neteaseTrackId)
+                }.getOrDefault(emptyList<AiSuggestedTrack>() to false)
+                currentCoroutineContext().ensureActive()
+                SeedFetch(
+                    index = seedIndex,
+                    seed = seed,
                     trackId = neteaseTrackId,
-                    limit = perSeedLimit,
+                    suggestions = similarTracks,
+                    elapsedMs = System.currentTimeMillis() - seedStart,
+                    cacheHit = cacheHit,
                 )
-            }.getOrDefault(emptyList())
-            val seedMs = System.currentTimeMillis() - seedStart
-            seedsQueried++
-            rawCount += similarTracks.size
-            val acceptedBeforeSeed = suggestionsByKey.size
-            var seedDuplicateInQueueCount = 0
-            var seedNegativeFeedbackCount = 0
-            var seedRecentArtistCount = 0
-            var seedMergedDuplicateCount = 0
+            }
+        }.awaitAll().sortedBy(SeedFetch::index)
 
-            for (suggestion in similarTracks) {
-                val dedupeKey = "${suggestion.title.lowercase().trim()}::${suggestion.artist.lowercase().trim()}"
-
+        var duplicateInQueueCount = 0
+        var negativeFeedbackCount = 0
+        var recentArtistCount = 0
+        val filteredBySeed = fetchedSeeds.map { fetch ->
+            val stats = SeedFilterStats()
+            val accepted = fetch.suggestions.mapNotNull { suggestion ->
                 val trackId = suggestion.resolvedTrack?.id.orEmpty()
-                if (trackId in negativeTrackIds) {
-                    negativeFeedbackCount++
-                    seedNegativeFeedbackCount++
-                    continue
-                }
-                if (trackId in avoidTrackIds) {
-                    duplicateInQueueCount++
-                    seedDuplicateInQueueCount++
-                    continue
-                }
+                when {
+                    trackId in negativeTrackIds -> {
+                        negativeFeedbackCount++
+                        stats.negativeFeedbackCount++
+                        null
+                    }
 
-                val artistKey = suggestion.artist
-                    .split(',', '/', '&')
-                    .firstOrNull()
-                    .orEmpty()
-                    .trim()
-                    .lowercase()
-                if (artistKey in avoidArtistKeys) {
-                    recentArtistCount++
-                    seedRecentArtistCount++
-                    continue
-                }
+                    trackId in avoidTrackIds -> {
+                        duplicateInQueueCount++
+                        stats.duplicateInQueueCount++
+                        null
+                    }
 
-                val enriched = suggestion.copy(
-                    reason = "因为你喜欢「${seed.title}」",
-                    matchedSeedIds = suggestion.matchedSeedIds + seed.id,
-                    retrievalSources = suggestion.retrievalSources + SOURCE_KEY,
-                )
-                val existing = suggestionsByKey[dedupeKey]
-                suggestionsByKey[dedupeKey] = if (existing == null) {
-                    enriched
-                } else {
-                    mergedDuplicateCount++
-                    seedMergedDuplicateCount++
-                    existing.copy(
-                        matchedSeedIds = existing.matchedSeedIds + enriched.matchedSeedIds,
-                        retrievalSources = existing.retrievalSources + enriched.retrievalSources,
-                    )
+                    stableTrackKey(suggestion.title, suggestion.artist) in avoidTrackKeys -> {
+                        duplicateInQueueCount++
+                        stats.duplicateInQueueCount++
+                        null
+                    }
+
+                    else -> {
+                        val artistKey = artistKey(suggestion.artist)
+                        if (artistKey in avoidArtistKeys) {
+                            recentArtistCount++
+                            stats.recentArtistCount++
+                        }
+                        suggestion.copy(
+                            reason = "因为你喜欢「${fetch.seed.title}」",
+                            matchedSeedIds = suggestion.matchedSeedIds + fetch.seed.id,
+                            retrievalSources = suggestion.retrievalSources + SOURCE_KEY,
+                        )
+                    }
                 }
             }
+            FilteredSeedFetch(fetch, accepted, stats)
+        }
 
+        val suggestionsByKey = linkedMapOf<String, AiSuggestedTrack>()
+        val newCounts = IntArray(filteredBySeed.size)
+        val mergedCounts = IntArray(filteredBySeed.size)
+        val maximumSeedCandidates = filteredBySeed.maxOfOrNull { it.suggestions.size } ?: 0
+        for (candidateIndex in 0 until maximumSeedCandidates) {
+            filteredBySeed.forEachIndexed { seedIndex, filtered ->
+                val suggestion = filtered.suggestions.getOrNull(candidateIndex) ?: return@forEachIndexed
+                val dedupeKey = stableTrackKey(suggestion.title, suggestion.artist)
+                val existing = suggestionsByKey[dedupeKey]
+                if (existing == null) {
+                    suggestionsByKey[dedupeKey] = suggestion
+                    newCounts[seedIndex]++
+                } else {
+                    suggestionsByKey[dedupeKey] = existing.copy(
+                        matchedSeedIds = existing.matchedSeedIds + suggestion.matchedSeedIds,
+                        retrievalSources = existing.retrievalSources + suggestion.retrievalSources,
+                    )
+                    mergedCounts[seedIndex]++
+                }
+            }
+        }
+
+        filteredBySeed.forEachIndexed { seedIndex, filtered ->
+            val fetch = filtered.fetch
             logger.debug(
-                "  seed #${seedsQueried - 1} '${seed.title} - ${seed.artist}' " +
-                    "(id=$neteaseTrackId): raw=${similarTracks.size}, " +
-                    "new=${suggestionsByKey.size - acceptedBeforeSeed}, " +
-                    "duplicate_in_queue=$seedDuplicateInQueueCount, " +
-                    "negative_feedback=$seedNegativeFeedbackCount, " +
-                    "recent_artist=$seedRecentArtistCount, " +
-                    "merged_duplicate=$seedMergedDuplicateCount (${seedMs}ms)",
+                "  seed #${fetch.index} '${fetch.seed.title} - ${fetch.seed.artist}' " +
+                    "(id=${fetch.trackId}): raw=${fetch.suggestions.size}, " +
+                    "new=${newCounts[seedIndex]}, " +
+                    "duplicate_in_queue=${filtered.stats.duplicateInQueueCount}, " +
+                    "negative_feedback=${filtered.stats.negativeFeedbackCount}, " +
+                    "recent_artist_penalized=${filtered.stats.recentArtistCount}, " +
+                    "merged_duplicate=${mergedCounts[seedIndex]}, " +
+                    "cache_hit=${fetch.cacheHit} (${fetch.elapsedMs}ms)",
             )
         }
 
         val totalMs = System.currentTimeMillis() - totalStart
         val allSuggestions = suggestionsByKey.values.take(request.rawCandidateLimit)
+        val rawCount = fetchedSeeds.sumOf { it.suggestions.size }
+        val mergedDuplicateCount = mergedCounts.sum()
         val yieldPercent = if (rawCount == 0) 0 else allSuggestions.size * 100 / rawCount
         logger.debug(
             "Netease simi total: raw=$rawCount, duplicate_in_queue=$duplicateInQueueCount, " +
                 "negative_feedback=$negativeFeedbackCount, " +
-                "recent_artist=$recentArtistCount, merged_duplicate=$mergedDuplicateCount, " +
+                "recent_artist_penalized=$recentArtistCount, merged_duplicate=$mergedDuplicateCount, " +
                 "accepted=${allSuggestions.size}, yield=$yieldPercent%, " +
-                "queries=$seedsQueried, ${totalMs}ms",
+                "queries=${fetchedSeeds.count { !it.cacheHit }}, cache_hits=${fetchedSeeds.count { it.cacheHit }}, ${totalMs}ms",
         )
-        return allSuggestions
+        allSuggestions
+    }
+
+    private fun loadCandidatePool(trackId: String): Pair<List<AiSuggestedTrack>, Boolean> {
+        val nowMs = clock()
+        synchronized(candidateCache) {
+            candidateCache[trackId]?.let { cached ->
+                val ttlMs = if (cached.suggestions.isEmpty()) {
+                    EMPTY_CACHE_TTL_MS
+                } else {
+                    CACHE_TTL_MS
+                }
+                if (nowMs - cached.fetchedAtMs in 0L..ttlMs) {
+                    return cached.suggestions to true
+                }
+                candidateCache.remove(trackId)
+            }
+        }
+
+        val fetched = runCatching {
+            getSimiSongs(trackId = trackId, limit = CANDIDATE_POOL_SIZE)
+        }.getOrDefault(emptyList())
+        synchronized(candidateCache) {
+            candidateCache[trackId] = CachedCandidates(
+                fetchedAtMs = nowMs,
+                suggestions = fetched,
+            )
+        }
+        return fetched to false
+    }
+
+    private fun artistKey(artist: String): String {
+        return artist
+            .split(',', '、', '/', '&')
+            .firstOrNull()
+            .orEmpty()
+            .trim()
+            .lowercase()
+    }
+
+    private fun stableTrackKey(title: String, artist: String): String {
+        val normalizedTitle = title.lowercase().filter(Char::isLetterOrDigit)
+        val normalizedArtist = artistKey(artist).filter(Char::isLetterOrDigit)
+        return "$normalizedTitle::$normalizedArtist"
     }
 
     private fun Track.neteaseTrackId(): String? {
@@ -222,6 +301,32 @@ class NeteaseSimiRepository(
         }
     }
 
+    private data class CachedCandidates(
+        val fetchedAtMs: Long,
+        val suggestions: List<AiSuggestedTrack>,
+    )
+
+    private data class SeedFetch(
+        val index: Int,
+        val seed: Track,
+        val trackId: String,
+        val suggestions: List<AiSuggestedTrack>,
+        val elapsedMs: Long,
+        val cacheHit: Boolean,
+    )
+
+    private data class FilteredSeedFetch(
+        val fetch: SeedFetch,
+        val suggestions: List<AiSuggestedTrack>,
+        val stats: SeedFilterStats,
+    )
+
+    private data class SeedFilterStats(
+        var duplicateInQueueCount: Int = 0,
+        var negativeFeedbackCount: Int = 0,
+        var recentArtistCount: Int = 0,
+    )
+
     private companion object {
         const val SIMI_SONG_URL = "https://music.163.com/api/v1/discovery/simiSong"
         const val USER_AGENT =
@@ -229,7 +334,10 @@ class NeteaseSimiRepository(
                 "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
         const val COOKIE = "os=pc; appver=2.7.1.198277;"
         const val MAX_SEED_QUERIES = 3
-        const val MIN_PER_SEED_FETCH = 4
+        const val CANDIDATE_POOL_SIZE = 20
+        const val MAX_CACHED_SEEDS = 24
+        const val CACHE_TTL_MS = 30L * 60L * 1000L
+        const val EMPTY_CACHE_TTL_MS = 30L * 1000L
         const val SOURCE_KEY = "netease-simi"
     }
 }

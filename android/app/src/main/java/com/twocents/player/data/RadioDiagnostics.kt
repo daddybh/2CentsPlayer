@@ -6,6 +6,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 
 fun interface RadioDiagnosticLogger {
     fun debug(message: String)
@@ -89,9 +90,11 @@ class AndroidRadioDiagnosticLogger(context: Context) : RadioDiagnosticLogger {
 
     override fun debug(message: String) {
         runCatching { Log.d(TAG, message) }
-        runCatching {
-            history.append(message)
-            exportRecentEntries()
+        persistenceExecutor.execute {
+            runCatching {
+                history.append(message)
+                exportRecentEntries()
+            }
         }
     }
 
@@ -117,5 +120,8 @@ class AndroidRadioDiagnosticLogger(context: Context) : RadioDiagnosticLogger {
         private const val TAG = "RadioEngine"
         private const val PREFERENCES_NAME = "two_cents_player_diagnostics"
         private const val EXPORTED_FILE_NAME = "radio_diagnostics.jsonl"
+        private val persistenceExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "radio-diagnostics").apply { isDaemon = true }
+        }
     }
 }

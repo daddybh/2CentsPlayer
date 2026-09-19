@@ -4,11 +4,20 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-class RadioSessionStore(context: Context) {
+class RadioSessionStore(
+    context: Context,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+) {
 
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     fun loadRecommendations(): List<AiRecommendedTrack> {
+        val savedAtMs = preferences.getLong(KEY_RECOMMENDATIONS_SAVED_AT, 0L)
+        val ageMs = clock() - savedAtMs
+        if (savedAtMs <= 0L || ageMs !in 0L..RECOMMENDATIONS_TTL_MS) {
+            clearRecommendations()
+            return emptyList()
+        }
         val rawJson = preferences.getString(KEY_RECOMMENDATIONS, null) ?: return emptyList()
         val array = runCatching { JSONArray(rawJson) }.getOrNull() ?: return emptyList()
 
@@ -57,7 +66,10 @@ class RadioSessionStore(context: Context) {
             )
         }
 
-        preferences.edit().putString(KEY_RECOMMENDATIONS, array.toString()).apply()
+        preferences.edit()
+            .putString(KEY_RECOMMENDATIONS, array.toString())
+            .putLong(KEY_RECOMMENDATIONS_SAVED_AT, clock())
+            .apply()
     }
 
     fun isRadioActive(): Boolean {
@@ -69,19 +81,25 @@ class RadioSessionStore(context: Context) {
     }
 
     fun clearRecommendations() {
-        preferences.edit().remove(KEY_RECOMMENDATIONS).apply()
+        preferences.edit()
+            .remove(KEY_RECOMMENDATIONS)
+            .remove(KEY_RECOMMENDATIONS_SAVED_AT)
+            .apply()
     }
 
     fun clear() {
         preferences.edit()
             .remove(KEY_RECOMMENDATIONS)
+            .remove(KEY_RECOMMENDATIONS_SAVED_AT)
             .remove(KEY_RADIO_ACTIVE)
             .apply()
     }
 
-    private companion object {
-        const val PREFERENCES_NAME = "two_cents_player"
-        const val KEY_RECOMMENDATIONS = "radio_session_recommendations_v1"
-        const val KEY_RADIO_ACTIVE = "radio_active_v1"
+    companion object {
+        private const val PREFERENCES_NAME = "two_cents_player"
+        private const val KEY_RECOMMENDATIONS = "radio_session_recommendations_v1"
+        private const val KEY_RECOMMENDATIONS_SAVED_AT = "radio_session_recommendations_saved_at_v1"
+        private const val KEY_RADIO_ACTIVE = "radio_active_v1"
+        const val RECOMMENDATIONS_TTL_MS = 6L * 60L * 60L * 1000L
     }
 }

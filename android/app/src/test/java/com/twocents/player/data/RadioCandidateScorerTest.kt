@@ -46,6 +46,56 @@ class RadioCandidateScorerTest {
         assertEquals(listOf("a-track", "z-track"), result.map { it.recommendation.track.id })
     }
 
+    @Test
+    fun score_filtersRecentlyExposedSongAcrossDifferentSourceIds() {
+        val request = request().copy(avoidTrackKeys = setOf("samesong::sameartist"))
+        val result = scorer.score(
+            candidates = listOf(
+                candidate("kuwo-version", "Same Artist").let { candidate ->
+                    candidate.copy(
+                        recommendation = candidate.recommendation.copy(
+                            track = candidate.recommendation.track.copy(title = "Same Song"),
+                        ),
+                    )
+                },
+                candidate("fresh", "Fresh Artist"),
+            ),
+            request = request,
+        )
+
+        assertEquals(listOf("fresh"), result.map { it.recommendation.track.id })
+    }
+
+    @Test
+    fun score_usesLongTermTasteProfileToBoostLikedArtist() {
+        val request = request().copy(
+            tasteProfile = TasteProfile(
+                artists = listOf(
+                    TasteArtistStat(
+                        key = "long term favorite",
+                        name = "Long Term Favorite",
+                        positiveScore = 30,
+                        playCount = 12,
+                    ),
+                    TasteArtistStat(key = "long term avoid", name = "Long Term Avoid", negativeScore = 30),
+                ),
+            ),
+        )
+        val result = scorer.score(
+            candidates = listOf(
+                candidate("neutral", "Neutral Artist", setOf("seed-1")),
+                candidate("liked", "Long Term Favorite", setOf("seed-1")),
+                candidate("avoided", "Long Term Avoid", setOf("seed-1")),
+            ),
+            request = request,
+        )
+
+        assertEquals(
+            listOf("liked", "neutral", "avoided"),
+            result.map { it.recommendation.track.id },
+        )
+    }
+
     private fun request(
         positiveArtistKeys: Set<String> = emptySet(),
         negativeArtistKeys: Set<String> = emptySet(),

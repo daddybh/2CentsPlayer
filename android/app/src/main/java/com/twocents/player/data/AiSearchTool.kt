@@ -17,6 +17,7 @@ class AiSearchTool(
         val candidates = limitedTracks.mapIndexed { index, track ->
             SearchToolCandidate(
                 candidateId = "cand_${index + 1}",
+                trackId = track.id,
                 title = track.title,
                 artist = track.artist,
                 album = track.album,

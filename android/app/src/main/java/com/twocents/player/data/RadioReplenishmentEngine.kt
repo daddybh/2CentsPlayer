@@ -1,14 +1,18 @@
 package com.twocents.player.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 data class RadioReplenishmentResult(
     val appendedRecommendations: List<AiRecommendedTrack>,
     val suggestionCount: Int,
     val updatedSession: RadioSessionState,
+    val exposedSeedIds: List<String> = emptyList(),
 )
 
 class RadioReplenishmentEngine(
@@ -19,6 +23,11 @@ class RadioReplenishmentEngine(
     private val composer: RadioQueueComposer = RadioQueueComposer(),
     private val scorer: RadioCandidateScorer = RadioCandidateScorer(),
     private val logger: RadioDiagnosticLogger = NoOpRadioDiagnosticLogger,
+    /**
+     * true  = DeepSeek(AI) 优先：第 0 轮先调 AI，产出不足再回退快速源；
+     * false = 原策略：快速源优先，AI 兜底。
+     */
+    private val aiFirst: Boolean = false,
 ) {
     suspend fun replenish(
         settings: AiServiceConfig,
@@ -35,8 +44,11 @@ class RadioReplenishmentEngine(
         var workingSession = session
         var suggestionCount = 0
         var appended = emptyList<RadioResolvedCandidate>()
+        val exposedSeedIds = mutableListOf<String>()
+        val maximumAppend = maxOf(MAX_APPEND_PER_REPLENISH, minimumRequiredAppend)
 
         while (attempts < MAX_ATTEMPTS && appended.size < minimumRequiredAppend) {
+            currentCoroutineContext().ensureActive()
             val attemptStart = System.currentTimeMillis()
             logger.debug("--- attempt #$attempts START ---")
             val planningSession = workingSession.copy(
@@ -51,10 +63,20 @@ class RadioReplenishmentEngine(
             } else {
                 requestTransform(plannedRequest)
             }
+            val selectedSeedIds = request.favoriteSeeds.map(Track::id)
+            selectedSeedIds.forEach { seedId ->
+                exposedSeedIds.remove(seedId)
+                exposedSeedIds += seedId
+            }
             workingSession = workingSession.copy(
                 boundaryState = request.boundaryState,
                 statusLabel = request.boundaryState.statusLabel(),
-                usedSeedIds = workingSession.usedSeedIds + request.favoriteSeeds.map(Track::id),
+                usedSeedIds = workingSession.usedSeedIds + selectedSeedIds,
+                recentSeedIds = updateRecentSeedIds(
+                    existing = workingSession.recentSeedIds
+                        .ifEmpty { workingSession.usedSeedIds.toList() },
+                    exposed = selectedSeedIds,
+                ),
             )
             logger.debug(
                 "  [种子] " + request.favoriteSeeds.joinToString(" | ") { seed ->
@@ -63,20 +85,29 @@ class RadioReplenishmentEngine(
             )
 
             val fastAttemptLimit = if (settings.isComplete) {
-                (MAX_ATTEMPTS - 1).coerceAtLeast(1)
+                1
             } else {
                 MAX_ATTEMPTS
             }
-            val useFastSource = fastCandidateSource != null &&
+            // aiFirst 时：第 0 轮让给 AI，第 1 轮起改用快速源（AI 无产出时的兜底）。
+            val useFastSource = fastCandidateSource != null && if (aiFirst && settings.isComplete) {
+                attempts > 0
+            } else {
                 attempts < fastAttemptLimit
+            }
 
             val candidateStart = System.currentTimeMillis()
             val suggestions = if (useFastSource) {
                 logger.debug("  [候选] 尝试快速源...")
                 val fastStart = System.currentTimeMillis()
-                val fastResult = runCatching {
+                val fastResult = try {
                     fastCandidateSource!!.requestRadioCandidates(settings, request)
-                }.getOrDefault(emptyList())
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    logger.debug("  [候选] 快速源失败: ${error.message}")
+                    emptyList()
+                }
                 val fastMs = System.currentTimeMillis() - fastStart
                 logger.debug("  [候选] 快速源返回 ${fastResult.size} 条 (${fastMs}ms)")
                 fastResult
@@ -86,9 +117,14 @@ class RadioReplenishmentEngine(
                 logger.debug("  [候选] 使用 AI 源 (attempt=$attempts)...")
                 val aiStart = System.currentTimeMillis()
                 aiRequestCount += 1
-                val result = runCatching {
+                val result = try {
                     candidateSource.requestRadioCandidates(settings, request)
-                }.getOrDefault(emptyList())
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    logger.debug("  [候选] AI 源失败: ${error.message}")
+                    emptyList()
+                }
                 val aiMs = System.currentTimeMillis() - aiStart
                 logger.debug("  [候选] AI 源返回 ${result.size} 条 (${aiMs}ms)")
                 result
@@ -143,8 +179,9 @@ class RadioReplenishmentEngine(
             val resolveMs = System.currentTimeMillis() - resolveStart
             val attemptMs = System.currentTimeMillis() - attemptStart
             logger.debug("--- attempt #$attempts END --- 新增 ${newlyAppended.size} 首, 解析 ${resolveMs}ms, 本轮总计 ${attemptMs}ms")
-            val neededCount = (minimumRequiredAppend - appended.size).coerceAtLeast(0)
-            val accepted = newlyAppended.take(neededCount)
+            val accepted = newlyAppended.take(
+                (maximumAppend - appended.size).coerceAtLeast(0),
+            )
             accepted.forEach { candidate ->
                 val seedLabels = request.favoriteSeeds
                     .filter { it.id in candidate.matchedSeedIds }
@@ -165,8 +202,11 @@ class RadioReplenishmentEngine(
             }
 
             val nextAttempt = attempts + 1
-            val canRetryFastSource = fastCandidateSource != null &&
+            val canRetryFastSource = fastCandidateSource != null && if (aiFirst && settings.isComplete) {
+                nextAttempt < MAX_ATTEMPTS
+            } else {
                 nextAttempt < fastAttemptLimit
+            }
             val canTryAiSource = settings.isComplete &&
                 aiRequestCount < MAX_AI_REQUESTS_PER_REPLENISH &&
                 nextAttempt < MAX_ATTEMPTS
@@ -200,7 +240,18 @@ class RadioReplenishmentEngine(
                     workingSession.statusLabel
                 },
             ),
+            exposedSeedIds = exposedSeedIds,
         )
+    }
+
+    private fun updateRecentSeedIds(
+        existing: List<String>,
+        exposed: List<String>,
+    ): List<String> {
+        if (exposed.isEmpty()) return existing.takeLast(MAX_RECENT_SEEDS)
+        val exposedSet = exposed.toSet()
+        return (existing.filterNot { it in exposedSet } + exposed)
+            .takeLast(MAX_RECENT_SEEDS)
     }
 
     private fun RadioBoundaryState.statusLabel(): String {
@@ -243,20 +294,24 @@ class RadioReplenishmentEngine(
             existingQueue = existingQueue,
             candidates = rankedCandidates,
             boundaryState = boundaryState,
-        ).firstOrNull() ?: return emptyList()
+        )
+        val firstSelected = selected.firstOrNull() ?: return emptyList()
 
-        val selectedTrack = selected.recommendation.track
+        val selectedTrack = firstSelected.recommendation.track
         logger.debug(
             "  [快速启动] 比较 ${rankedCandidates.size} 首后选择: " +
-                "${selectedTrack.title} - ${selectedTrack.artist}, score=${selected.score}, " +
-                "sourceRank=${selected.sourceRank}, hasUrl=${selectedTrack.audioUrl.isNotBlank()}",
+                "${selectedTrack.title} - ${selectedTrack.artist}, score=${firstSelected.score}, " +
+                "sourceRank=${firstSelected.sourceRank}, hasUrl=${selectedTrack.audioUrl.isNotBlank()}, " +
+                "保留候选=${selected.size}",
         )
-        return listOf(selected)
+        return selected
     }
 
     companion object {
         const val MAX_ATTEMPTS: Int = 3
         const val MAX_AI_REQUESTS_PER_REPLENISH: Int = 1
         const val MIN_SAFE_APPEND: Int = 4
+        private const val MAX_APPEND_PER_REPLENISH: Int = 6
+        private const val MAX_RECENT_SEEDS: Int = 9
     }
 }

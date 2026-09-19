@@ -11,6 +11,8 @@ data class RadioRecommendationRequest(
     val avoidArtistKeys: Set<String>,
     val positiveArtistKeys: Set<String> = emptySet(),
     val negativeArtistKeys: Set<String> = emptySet(),
+    val avoidTrackKeys: Set<String> = emptySet(),
+    val tasteProfile: TasteProfile = TasteProfile(),
 )
 
 class RadioRecommendationPlanner(
@@ -56,10 +58,19 @@ class RadioRecommendationPlanner(
             favoriteSeeds = seedSelector.select(favorites, history, session),
             positiveTrackIds = history.positiveTrackIds + session.favoritedTrackIds,
             negativeTrackIds = history.negativeTrackIds + session.skippedTrackIds,
-            avoidTrackIds = session.queuedRecommendations.map { it.track.id }.toSet() + session.playedTrackIds,
+            avoidTrackIds = session.queuedRecommendations.map { it.track.id }.toSet() +
+                session.playedTrackIds +
+                session.unavailableTrackIds +
+                history.recentTrackIds.take(RECENT_TRACK_AVOID_LIMIT),
             avoidArtistKeys = history.recentArtistKeys.take(3).toSet(),
             positiveArtistKeys = history.positiveArtistKeys,
             negativeArtistKeys = history.negativeArtistKeys,
+            avoidTrackKeys = history.recentTrackKeys.take(RECENT_TRACK_AVOID_LIMIT).toSet(),
+            tasteProfile = history.tasteProfile,
         )
+    }
+
+    private companion object {
+        const val RECENT_TRACK_AVOID_LIMIT = 15
     }
 }

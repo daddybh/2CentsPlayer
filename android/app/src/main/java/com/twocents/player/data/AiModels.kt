@@ -12,6 +12,11 @@ data class AiServiceConfig(
     val hasLastFm: Boolean
         get() = lastFmApiKey.isNotBlank()
 
+    /** DeepSeek 思考模型可用 thinking=disabled 关闭思考，显著降低延迟。 */
+    val isDeepSeek: Boolean
+        get() = endpoint.contains("deepseek", ignoreCase = true) ||
+            model.contains("deepseek", ignoreCase = true)
+
     fun chatCompletionsUrl(): String {
         val rawEndpoint = endpoint.trim()
         if (rawEndpoint.isBlank()) return ""
@@ -53,13 +58,9 @@ data class AiRecommendedTrack(
     val reason: String = "",
 )
 
-data class SearchToolCall(
-    val query: String,
-    val limit: Int,
-)
-
 data class SearchToolCandidate(
     val candidateId: String,
+    val trackId: String,
     val title: String,
     val artist: String,
     val album: String,

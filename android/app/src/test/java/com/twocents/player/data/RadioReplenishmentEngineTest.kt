@@ -251,8 +251,11 @@ class RadioReplenishmentEngineTest {
             )
         }
 
-        assertEquals(1, result.appendedRecommendations.size)
-        assertEquals(listOf("second-best"), result.appendedRecommendations.map { it.track.id })
+        assertEquals(3, result.appendedRecommendations.size)
+        assertEquals(
+            listOf("second-best", "third-middle-rank", "first-lower-rank"),
+            result.appendedRecommendations.map { it.track.id },
+        )
         assertEquals(
             setOf("first-lower-rank", "second-best", "third-middle-rank"),
             trackLookup.matchedTitles.toSet(),
@@ -358,7 +361,10 @@ class RadioReplenishmentEngineTest {
             )
         }
 
-        assertEquals(listOf("first-unplayable"), result.appendedRecommendations.map { it.track.id })
+        assertEquals(
+            listOf("first-unplayable", "second-playable"),
+            result.appendedRecommendations.map { it.track.id },
+        )
         assertTrue(trackLookup.resolveRequests.isEmpty())
         assertTrue(trackLookup.matchedTitles.isEmpty())
     }
@@ -433,7 +439,7 @@ class RadioReplenishmentEngineTest {
 
         val result = runBlocking {
             engine.replenish(
-                settings = AiServiceConfig(endpoint = "https://api.example", model = "m", accessKey = "k"),
+                settings = AiServiceConfig(),
                 favorites = favorites,
                 history = RadioHistorySnapshot(negativeTrackIds = setOf(blockedTrack.id)),
                 session = RadioSessionState(611L),
@@ -449,7 +455,7 @@ class RadioReplenishmentEngineTest {
             fastSource.requests[0].favoriteSeeds.map(Track::id),
         )
         assertEquals(
-            listOf("favorite-1", "favorite-4", "favorite-5"),
+            listOf("favorite-4", "favorite-5", "favorite-6"),
             fastSource.requests[1].favoriteSeeds.map(Track::id),
         )
     }
@@ -495,9 +501,10 @@ class RadioReplenishmentEngineTest {
     @Test
     fun replenish_doesNotRepeatAiImmediatelyWhenFastAndAiSourcesBothYieldNothing() {
         val aiSource = ThrowingCandidateSource()
+        val fastSource = FakeRadioCandidateSource(responses = listOf(emptyList()))
         val engine = RadioReplenishmentEngine(
             candidateSource = aiSource,
-            fastCandidateSource = FakeRadioCandidateSource(responses = listOf(emptyList())),
+            fastCandidateSource = fastSource,
             trackLookup = FakeRadioTrackLookup(emptyMap()),
         )
 
@@ -510,6 +517,7 @@ class RadioReplenishmentEngineTest {
             )
         }
 
+        assertEquals(1, fastSource.callCount)
         assertEquals(1, aiSource.callCount)
     }
 
@@ -566,9 +574,91 @@ class RadioReplenishmentEngineTest {
             fastSource.requests[0].favoriteSeeds.map(Track::id),
         )
         assertEquals(
-            listOf("favorite-1", "favorite-4", "favorite-2"),
+            listOf("favorite-4", "favorite-1", "favorite-2"),
             fastSource.requests[1].favoriteSeeds.map(Track::id),
         )
+    }
+
+    @Test
+    fun replenish_aiFirst_callsAiBeforeFastSource() {
+        val fastSource = FakeRadioCandidateSource(
+            responses = listOf(
+                listOf(
+                    AiSuggestedTrack(
+                        title = "local",
+                        artist = "Local Artist",
+                        resolvedTrack = track("local", "Local Artist"),
+                    ),
+                ),
+            ),
+        )
+        val aiSource = FakeRadioCandidateSource(
+            responses = listOf(
+                listOf(
+                    AiSuggestedTrack(
+                        title = "ai-pick",
+                        artist = "AI Artist",
+                        resolvedTrack = track("ai-pick", "AI Artist"),
+                    ),
+                ),
+            ),
+        )
+        val engine = RadioReplenishmentEngine(
+            candidateSource = aiSource,
+            fastCandidateSource = fastSource,
+            trackLookup = FakeRadioTrackLookup(emptyMap()),
+            aiFirst = true,
+        )
+
+        val result = runBlocking {
+            engine.replenish(
+                settings = AiServiceConfig(endpoint = "https://api.example", model = "m", accessKey = "k"),
+                favorites = listOf(track("favorite-1", "Favorite Artist")),
+                history = RadioHistorySnapshot(),
+                session = RadioSessionState(71L),
+                minimumRequiredAppend = 1,
+            )
+        }
+
+        assertEquals(listOf("ai-pick"), result.appendedRecommendations.map { it.track.id })
+        assertEquals(1, aiSource.callCount)
+        assertEquals(0, fastSource.callCount)
+    }
+
+    @Test
+    fun replenish_aiFirst_fallsBackToFastSourceWhenAiYieldsNothing() {
+        val fastSource = FakeRadioCandidateSource(
+            responses = listOf(
+                listOf(
+                    AiSuggestedTrack(
+                        title = "local",
+                        artist = "Local Artist",
+                        resolvedTrack = track("local", "Local Artist"),
+                    ),
+                ),
+            ),
+        )
+        val aiSource = FakeRadioCandidateSource(responses = listOf(emptyList()))
+        val engine = RadioReplenishmentEngine(
+            candidateSource = aiSource,
+            fastCandidateSource = fastSource,
+            trackLookup = FakeRadioTrackLookup(emptyMap()),
+            aiFirst = true,
+        )
+
+        val result = runBlocking {
+            engine.replenish(
+                settings = AiServiceConfig(endpoint = "https://api.example", model = "m", accessKey = "k"),
+                favorites = listOf(track("favorite-1", "Favorite Artist")),
+                history = RadioHistorySnapshot(),
+                session = RadioSessionState(72L),
+                minimumRequiredAppend = 1,
+            )
+        }
+
+        assertEquals(listOf("local"), result.appendedRecommendations.map { it.track.id })
+        assertEquals(1, aiSource.callCount)
+        assertEquals(1, fastSource.callCount)
     }
 
     private fun suggestedTrack(
@@ -604,7 +694,7 @@ class RadioReplenishmentEngineTest {
             private set
         val requests = mutableListOf<RadioRecommendationRequest>()
 
-        override fun requestRadioCandidates(
+        override suspend fun requestRadioCandidates(
             settings: AiServiceConfig,
             request: RadioRecommendationRequest,
         ): List<AiSuggestedTrack> {
@@ -618,7 +708,7 @@ class RadioReplenishmentEngineTest {
     private class ThrowingCandidateSource : RadioCandidateSource {
         var callCount = 0
 
-        override fun requestRadioCandidates(
+        override suspend fun requestRadioCandidates(
             settings: AiServiceConfig,
             request: RadioRecommendationRequest,
         ): List<AiSuggestedTrack> {

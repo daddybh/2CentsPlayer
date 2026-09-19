@@ -12,6 +12,12 @@ class RadioCandidateScorer {
 
         return candidates.asSequence()
             .filterNot { it.recommendation.track.id in excludedTrackIds }
+            .filterNot { candidate ->
+                radioStableTrackKey(
+                    candidate.recommendation.track.title,
+                    candidate.recommendation.track.artist,
+                ) in request.avoidTrackKeys
+            }
             .groupBy { candidate ->
                 candidate.stableKey.ifBlank { stableTrackKey(candidate.recommendation.track) }
             }
@@ -43,6 +49,11 @@ class RadioCandidateScorer {
                 }
                 val negativeArtistPenalty = if (artist in request.negativeArtistKeys) 25 else 0
                 val recentArtistPenalty = if (artist in request.avoidArtistKeys) 20 else 0
+                // 长期累计口味：用户历史偏好的歌手得到加分，长期不喜欢的歌手被降权。
+                val tasteScore = request.tasteProfile.artists
+                    .firstOrNull { it.key == artist }
+                    ?.let { stat -> ((stat.positiveScore - stat.negativeScore).coerceIn(-10, 10)) * 2 }
+                    ?: 0
 
                 first.copy(
                     matchedSeedIds = matchedSeedIds,
@@ -52,7 +63,8 @@ class RadioCandidateScorer {
                         multiSeedScore +
                         positiveArtistScore +
                         extraSourceScore +
-                        metadataScore -
+                        metadataScore +
+                        tasteScore -
                         negativeArtistPenalty -
                         recentArtistPenalty,
                     stableKey = stableKey,

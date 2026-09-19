@@ -1,6 +1,7 @@
 package com.twocents.player.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -120,6 +121,17 @@ class MusicLibraryRepository(
     }
 
     override suspend fun resolvePlayableTracks(tracks: List<Track>): List<Track> {
+        return resolvePlayableTracksInternal(tracks, stopAfterPrimaryHit = false)
+    }
+
+    suspend fun resolveFirstPlayableWindow(tracks: List<Track>): List<Track> {
+        return resolvePlayableTracksInternal(tracks, stopAfterPrimaryHit = true)
+    }
+
+    private suspend fun resolvePlayableTracksInternal(
+        tracks: List<Track>,
+        stopAfterPrimaryHit: Boolean,
+    ): List<Track> {
         if (tracks.isEmpty()) return emptyList()
         val resolveStart = System.currentTimeMillis()
         val sourceCounts = tracks.groupBy { it.source }.mapValues { it.value.size }
@@ -134,9 +146,15 @@ class MusicLibraryRepository(
 
                 async(Dispatchers.IO) {
                     val srcStart = System.currentTimeMillis()
-                    val result = repositoryFor(source)
-                        .resolvePlayableTracks(sourceTracks)
-                        .map(Track::withCanonicalIdentity)
+                    val result = try {
+                        repositoryFor(source)
+                            .resolvePlayableTracks(sourceTracks)
+                            .map(Track::withCanonicalIdentity)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Throwable) {
+                        sourceTracks
+                    }
                     val srcMs = System.currentTimeMillis() - srcStart
                     logger.debug("  主源 ${source.name}: ${sourceTracks.size} 首 → ${result.count { it.audioUrl.isNotBlank() }} 有URL (${srcMs}ms)")
                     result
@@ -152,6 +170,11 @@ class MusicLibraryRepository(
         val primaryMs = System.currentTimeMillis() - primaryStart
         val primaryResolved = normalizedTracks.count { resolvedById[it.id]?.audioUrl?.isNotBlank() == true }
         logger.debug("  主源解析完毕: $primaryResolved/${tracks.size} 有URL (${primaryMs}ms)")
+        if (stopAfterPrimaryHit && primaryResolved > 0) {
+            val totalMs = System.currentTimeMillis() - resolveStart
+            logger.debug("  首播窗口已有可播主源，跳过其余备源解析 (${totalMs}ms)")
+            return normalizedTracks.map { track -> resolvedById[track.id] ?: track }
+        }
 
         val fallbackStart = System.currentTimeMillis()
         val fallbackNeeded = normalizedTracks.count { track ->

@@ -20,6 +20,8 @@ class RadioRecommendationPlannerTest {
             ),
             positiveTrackIds = setOf("older-positive"),
             negativeTrackIds = setOf("older-negative"),
+            recentTrackIds = listOf("recent-played", "older-positive"),
+            recentTrackKeys = listOf("recentplayed::artist", "olderpositive::artist"),
             recentArtistKeys = listOf("artist-a", "artist-b", "artist-a"),
         )
         val session = RadioSessionState(
@@ -45,8 +47,15 @@ class RadioRecommendationPlannerTest {
         assertEquals(favorites.take(3), result.favoriteSeeds)
         assertEquals(setOf("older-positive"), result.positiveTrackIds)
         assertEquals(setOf("older-negative", "skipped-1"), result.negativeTrackIds)
-        assertEquals(setOf("queue-1", "played-1"), result.avoidTrackIds)
+        assertEquals(
+            setOf("queue-1", "played-1", "recent-played", "older-positive"),
+            result.avoidTrackIds,
+        )
         assertEquals(setOf("artist-a", "artist-b"), result.avoidArtistKeys)
+        assertEquals(
+            setOf("recentplayed::artist", "olderpositive::artist"),
+            result.avoidTrackKeys,
+        )
     }
 
     @Test

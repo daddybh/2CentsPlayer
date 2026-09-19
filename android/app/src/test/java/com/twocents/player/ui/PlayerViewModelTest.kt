@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.twocents.player.data.AiRecommendedTrack
 import com.twocents.player.data.AiSuggestedTrack
+import com.twocents.player.data.FavoritesStore
 import com.twocents.player.data.MusicSearchPage
 import com.twocents.player.data.MusicSourceRepository
 import com.twocents.player.data.MusicLibraryRepository
@@ -71,10 +72,27 @@ class PlayerViewModelTest {
         assertEquals(0, command.index)
         assertTrue(command.playWhenReady)
         assertEquals(42_000L, command.startPositionMs)
+        assertTrue(command.repeatQueue)
         assertFalse(viewModel.aiRecommendationState.isActive)
         assertNull(viewModel.getPrivateField("radioSession"))
         assertEquals("REGULAR", viewModel.getPlaybackSource())
         assertEquals(listOf(queue[1].id), viewModel.playbackState.playlist.map { it.id })
+    }
+
+    @Test
+    fun init_doesNotActivateRadioFromCachedRecommendationsWhenRadioWasOff() {
+        val application = FakeApplication()
+        val favorite = track("favorite", "Favorite")
+        FavoritesStore(application).saveFavorites(listOf(favorite))
+        RadioSessionStore(application).saveRecommendations(
+            listOf(AiRecommendedTrack(track("cached", "Cached"), "cached")),
+        )
+
+        val viewModel = PlayerViewModel(application)
+
+        assertEquals("REGULAR", viewModel.getPlaybackSource())
+        assertFalse(viewModel.aiRecommendationState.isActive)
+        assertNull(viewModel.playbackState.currentTrack)
     }
 
     @Test
@@ -121,6 +139,33 @@ class PlayerViewModelTest {
             listOf(nextTrack.id),
             sessionStore.loadRecommendations().map { it.track.id },
         )
+    }
+
+    @Test
+    fun regularPlaybackSkip_recordsLongTermTasteWithoutTouchingRadioShortTermWindows() {
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val skippedTrack = track(id = "regular-skip", title = "Regular Skip", durationMs = 200_000L)
+
+        viewModel.onPlayerQueueChanged(
+            queue = listOf(skippedTrack),
+            currentIndex = 0,
+            positionMs = 10_000L,
+            durationMs = skippedTrack.durationMs,
+            isPlaying = true,
+        )
+        viewModel.invokePrivate("recordCurrentAiTrackSkipped")
+
+        val history = RadioHistoryStore(
+            application.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
+        ).loadSnapshot(System.currentTimeMillis())
+        val artistStat = history.tasteProfile.artists.single { it.key == "artist regular-skip" }
+
+        assertTrue(artistStat.negativeScore > 0)
+        // 普通播放不应写入电台短期反馈/曝光窗口
+        assertTrue(history.events.isEmpty())
+        assertTrue(history.negativeTrackIds.isEmpty())
+        assertTrue(history.recentTrackIds.isEmpty())
     }
 
     @Test
@@ -482,7 +527,7 @@ class PlayerViewModelTest {
             queue = queue,
             index = 0,
             playWhenReady = true,
-            startPositionMs = 0L,
+            startPositionMs = 90_000L,
             sourceName = "AI",
         )
         advanceUntilIdle()
@@ -503,7 +548,54 @@ class PlayerViewModelTest {
         assertTrue(viewModel.playbackState.currentTrack?.audioUrl?.isNotBlank() == true)
         val command = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
         assertEquals(0, command.index)
+        assertEquals(0L, command.startPositionMs)
         assertTrue(command.queue.all { it.audioUrl.isNotBlank() })
+        assertFalse(command.repeatQueue)
+        assertEquals(
+            listOf("netease:blocked", "netease:playable-next"),
+            neteaseSource.resolveCalls.single(),
+        )
+    }
+
+    @Test
+    fun prefetchUnresolvedQueue_removesUnavailableTracksFromRadioSession() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val unavailableIds = setOf("netease:missing-1", "netease:missing-2")
+        viewModel.setPrivateField(
+            "musicLibraryRepository",
+            MusicLibraryRepository(
+                neteaseRepository = RecordingMusicSourceRepository(
+                    source = TrackSource.NETEASE,
+                    unplayableTrackIds = unavailableIds,
+                ),
+                kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+            ),
+        )
+        val current = track("current-playable", "Current Playable")
+        val queue = listOf(current, unresolvedTrack("missing-1"), unresolvedTrack("missing-2"))
+        viewModel.setPrivateField("radioSession", radioSession(queue))
+
+        viewModel.invokePrepareTrackForPlayback(
+            queue = queue,
+            index = 0,
+            playWhenReady = true,
+            startPositionMs = 0L,
+            sourceName = "AI",
+        )
+        advanceUntilIdle()
+        var session = viewModel.getPrivateField("radioSession") as RadioSessionState
+        var attempts = 0
+        while (!session.unavailableTrackIds.containsAll(unavailableIds) && attempts < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            session = viewModel.getPrivateField("radioSession") as RadioSessionState
+            attempts += 1
+        }
+
+        assertTrue(session.unavailableTrackIds.containsAll(unavailableIds))
+        assertEquals(listOf(current.id), session.queuedRecommendations.map { it.track.id })
     }
 
     @Test
@@ -521,7 +613,7 @@ class PlayerViewModelTest {
             coverUrl = "https://cover.example/appended.jpg",
         )
         val fastSource = object : RadioCandidateSource {
-            override fun requestRadioCandidates(
+            override suspend fun requestRadioCandidates(
                 settings: com.twocents.player.data.AiServiceConfig,
                 request: com.twocents.player.data.RadioRecommendationRequest,
             ): List<AiSuggestedTrack> {
@@ -539,7 +631,7 @@ class PlayerViewModelTest {
             "radioEngine",
             RadioReplenishmentEngine(
                 candidateSource = object : RadioCandidateSource {
-                    override fun requestRadioCandidates(
+                    override suspend fun requestRadioCandidates(
                         settings: com.twocents.player.data.AiServiceConfig,
                         request: com.twocents.player.data.RadioRecommendationRequest,
                     ): List<AiSuggestedTrack> = emptyList()
@@ -577,6 +669,35 @@ class PlayerViewModelTest {
 
         assertEquals("netease:appended", viewModel.playbackState.currentTrack?.id)
         assertTrue(viewModel.playbackState.currentTrack?.audioUrl?.isNotBlank() == true)
+        val playbackCommand = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
+        viewModel.onPlayerCommandHandled(playbackCommand.id)
+        viewModel.onPlayerIsPlayingChanged(true)
+        viewModel.onPlayerProgress(1_000L, appendedTrack.durationMs)
+        val historyStore = RadioHistoryStore(
+                application.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
+            )
+        var exposureRecorded = false
+        repeat(50) {
+            exposureRecorded = historyStore.loadSnapshot().recentTrackIds.contains("netease:appended")
+            if (exposureRecorded) return@repeat
+            Thread.sleep(20L)
+        }
+        assertTrue(exposureRecorded)
+    }
+
+    @Test
+    fun radioSessionStore_expiresStaleRecommendationQueue() {
+        val application = FakeApplication()
+        var nowMs = 10_000L
+        val store = RadioSessionStore(application) { nowMs }
+        store.saveRecommendations(
+            listOf(AiRecommendedTrack(track("cached", "Cached"), "cached reason")),
+        )
+
+        assertEquals(1, store.loadRecommendations().size)
+
+        nowMs += RadioSessionStore.RECOMMENDATIONS_TTL_MS + 1L
+        assertTrue(store.loadRecommendations().isEmpty())
     }
 
     @Test

@@ -72,7 +72,7 @@ class RadioHistoryStoreTest {
         assertEquals(setOf("t-1", "t-3"), snapshot.positiveTrackIds)
         assertEquals(setOf("t-2", "t-4", "t-5"), snapshot.negativeTrackIds)
         assertEquals(setOf("a-1", "a-3"), snapshot.positiveArtistKeys)
-        assertEquals(setOf("a-2", "a-4", "a-5"), snapshot.negativeArtistKeys)
+        assertTrue(snapshot.negativeArtistKeys.isEmpty())
         assertTrue(snapshot.recentTrackIds.contains("t-5"))
         assertTrue(snapshot.recentArtistKeys.contains("a-5"))
     }
@@ -127,7 +127,7 @@ class RadioHistoryStoreTest {
         assertFalse("old-artist" in snapshot.negativeArtistKeys)
         assertFalse(snapshot.events.any { it.trackId == "old-skip" })
         assertTrue("recent-dislike" in snapshot.negativeTrackIds)
-        assertTrue("recent-artist" in snapshot.negativeArtistKeys)
+        assertFalse("recent-artist" in snapshot.negativeArtistKeys)
     }
 
     @Test
@@ -239,6 +239,206 @@ class RadioHistoryStoreTest {
             ),
             store.loadRecentSeedIds(),
         )
+    }
+
+    @Test
+    fun recordExposure_addsCooldownWithoutTurningPlaybackIntoPreferenceFeedback() {
+        var nowMs = 1_000_000_000_000L
+        val store = RadioHistoryStore(FakeSharedPreferences()) { nowMs }
+
+        store.recordExposure(
+            RadioExposureEvent(
+                trackId = "heard-track",
+                artistKey = "heard-artist",
+                timestampMs = nowMs,
+                stableTrackKey = "heardtrack::heardartist",
+            ),
+        )
+
+        val snapshot = store.loadSnapshot(nowMs)
+        assertEquals(listOf("heard-track"), snapshot.recentTrackIds)
+        assertEquals(listOf("heardtrack::heardartist"), snapshot.recentTrackKeys)
+        assertEquals(listOf("heard-artist"), snapshot.recentArtistKeys)
+        assertTrue(snapshot.positiveTrackIds.isEmpty())
+        assertTrue(snapshot.negativeTrackIds.isEmpty())
+
+        nowMs += RadioHistoryStore.MAX_EXPOSURE_AGE_MS + 1L
+        assertTrue(store.loadSnapshot(nowMs).recentTrackIds.isEmpty())
+    }
+
+    @Test
+    fun artistFeedback_requiresDifferentSongsAndAllowsPositiveRecovery() {
+        val now = 1_000_000_000_000L
+        val store = RadioHistoryStore(FakeSharedPreferences()) { now }
+        fun record(id: String, type: RadioFeedbackType) {
+            store.recordEvent(RadioFeedbackEvent(id, "artist", type, now))
+        }
+        record("a", RadioFeedbackType.STRONG_POSITIVE)
+        record("b", RadioFeedbackType.STRONG_NEGATIVE)
+        record("b", RadioFeedbackType.STRONG_NEGATIVE)
+        assertTrue("artist" in store.loadSnapshot().positiveArtistKeys)
+        assertTrue(store.loadSnapshot().negativeArtistKeys.isEmpty())
+
+        record("c", RadioFeedbackType.STRONG_NEGATIVE)
+        assertTrue("artist" in store.loadSnapshot().negativeArtistKeys)
+        assertTrue(store.loadSnapshot().positiveArtistKeys.isEmpty())
+
+        record("c", RadioFeedbackType.STRONG_POSITIVE)
+        assertTrue("artist" in store.loadSnapshot().positiveArtistKeys)
+        assertTrue(store.loadSnapshot().negativeArtistKeys.isEmpty())
+    }
+
+    @Test
+    fun artistFeedback_mildSkipsNeedMoreEvidenceAndExpire() {
+        var now = 1_000_000_000_000L
+        val store = RadioHistoryStore(FakeSharedPreferences()) { now }
+        for (i in 1..3) {
+            store.recordEvent(RadioFeedbackEvent("t$i", "artist", RadioFeedbackType.MILD_NEGATIVE, now))
+        }
+        assertTrue(store.loadSnapshot().negativeArtistKeys.isEmpty())
+        store.recordEvent(RadioFeedbackEvent("t4", "artist", RadioFeedbackType.MILD_NEGATIVE, now))
+        assertTrue("artist" in store.loadSnapshot().negativeArtistKeys)
+        now += RadioHistoryStore.MILD_NEGATIVE_EFFECTIVE_AGE_MS + 1L
+        assertTrue(store.loadSnapshot().negativeArtistKeys.isEmpty())
+    }
+
+    @Test
+    fun recordEvent_buildsHumanReadableTasteProfileAndPlayCounts() {
+        val nowMs = 1_000_000_000_000L
+        val preferences = FakeSharedPreferences()
+        val store = RadioHistoryStore(preferences) { nowMs }
+
+        store.recordExposure(
+            RadioExposureEvent(
+                trackId = "t-1",
+                artistKey = "zhoujielun",
+                timestampMs = nowMs - 3_000L,
+                stableTrackKey = "qingtian::zhoujielun",
+                title = "晴天",
+                artist = "周杰伦",
+            ),
+        )
+        store.recordEvent(
+            RadioFeedbackEvent(
+                trackId = "t-1",
+                artistKey = "zhoujielun",
+                type = RadioFeedbackType.STRONG_POSITIVE,
+                timestampMs = nowMs - 2_000L,
+                title = "晴天",
+                artist = "周杰伦",
+            ),
+        )
+        store.recordEvent(
+            RadioFeedbackEvent(
+                trackId = "t-2",
+                artistKey = "noiseartist",
+                type = RadioFeedbackType.STRONG_NEGATIVE,
+                timestampMs = nowMs - 1_000L,
+                title = "噪音",
+                artist = "噪音歌手",
+            ),
+        )
+
+        val profile = store.loadSnapshot(nowMs).tasteProfile
+
+        val liked = profile.artists.first { it.key == "zhoujielun" }
+        assertEquals("周杰伦", liked.name)
+        assertEquals(2, liked.positiveScore)
+        assertEquals(1, liked.playCount)
+        val disliked = profile.artists.first { it.key == "noiseartist" }
+        assertEquals("噪音歌手", disliked.name)
+        assertEquals(2, disliked.negativeScore)
+        assertTrue(profile.tracks.any { it.title == "晴天" && it.positive })
+        assertTrue(profile.tracks.any { it.title == "噪音" && !it.positive })
+
+        val lines = profile.toPromptLines(nowMs = nowMs)
+        assertTrue(lines.contains("长期口味画像"))
+        assertTrue(lines.contains("周杰伦"))
+        assertTrue(lines.contains("晴天 - 周杰伦"))
+        assertTrue(lines.contains("噪音歌手"))
+        assertTrue(lines.contains("不太接受的歌手"))
+    }
+
+    @Test
+    fun tasteProfile_persistsAcrossStoreInstancesAndSurvivesEventExpiry() {
+        val nowMs = 1_000_000_000_000L
+        val preferences = FakeSharedPreferences()
+        RadioHistoryStore(preferences) { nowMs }.recordEvent(
+            RadioFeedbackEvent(
+                trackId = "t-1",
+                artistKey = "zhoujielun",
+                type = RadioFeedbackType.POSITIVE,
+                timestampMs = nowMs,
+                title = "晴天",
+                artist = "周杰伦",
+            ),
+        )
+
+        // 短期事件窗口过期后，长期画像仍然保留。
+        val laterMs = nowMs + RadioHistoryStore.MAX_EVENT_AGE_MS + 1L
+        val reloaded = RadioHistoryStore(preferences) { laterMs }.loadSnapshot(laterMs)
+
+        assertTrue(reloaded.events.isEmpty())
+        assertEquals("周杰伦", reloaded.tasteProfile.artists.single { it.key == "zhoujielun" }.name)
+    }
+
+    @Test
+    fun removeLatestNegativeEvent_reducesArtistTastePenalty() {
+        val nowMs = 1_000_000_000_000L
+        val store = RadioHistoryStore(FakeSharedPreferences()) { nowMs }
+        store.recordEvent(
+            RadioFeedbackEvent(
+                trackId = "t-1",
+                artistKey = "noiseartist",
+                type = RadioFeedbackType.STRONG_NEGATIVE,
+                timestampMs = nowMs,
+                title = "噪音",
+                artist = "噪音歌手",
+            ),
+        )
+        assertEquals(2, store.loadSnapshot(nowMs).tasteProfile.artists.single().negativeScore)
+
+        store.removeLatestNegativeEvent("t-1")
+
+        assertEquals(0, store.loadSnapshot(nowMs).tasteProfile.artists.single().negativeScore)
+    }
+
+    @Test
+    fun recordTasteOnly_updatesProfileWithoutTouchingShortTermWindows() {
+        val nowMs = 1_000_000_000_000L
+        val store = RadioHistoryStore(FakeSharedPreferences()) { nowMs }
+
+        store.recordTasteExposure(
+            RadioExposureEvent(
+                trackId = "t-1",
+                artistKey = "zhoujielun",
+                timestampMs = nowMs,
+                stableTrackKey = "qingtian::zhoujielun",
+                title = "晴天",
+                artist = "周杰伦",
+            ),
+        )
+        store.recordTasteFeedback(
+            RadioFeedbackEvent(
+                trackId = "t-1",
+                artistKey = "zhoujielun",
+                type = RadioFeedbackType.STRONG_POSITIVE,
+                timestampMs = nowMs,
+                title = "晴天",
+                artist = "周杰伦",
+            ),
+        )
+
+        val snapshot = store.loadSnapshot(nowMs)
+        val artist = snapshot.tasteProfile.artists.single { it.key == "zhoujielun" }
+
+        assertEquals(1, artist.playCount)
+        assertEquals(2, artist.positiveScore)
+        // 短期窗口不应被普通播放信号污染
+        assertTrue(snapshot.events.isEmpty())
+        assertTrue(snapshot.recentTrackIds.isEmpty())
+        assertTrue(snapshot.recentTrackKeys.isEmpty())
+        assertTrue(snapshot.positiveTrackIds.isEmpty())
     }
 
     private fun event(
