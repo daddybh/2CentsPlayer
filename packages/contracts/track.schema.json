@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://twocents.local/contracts/track-v1",
+  "title": "2Cents Track v1",
+  "type": "object",
+  "required": ["id", "source", "sourceId", "title", "artist"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^(netease|kuwo):.+$", "description": "source + ':' + sourceId"},
+    "source": {"enum": ["netease", "kuwo"]},
+    "sourceId": {"type": "string", "minLength": 1},
+    "title": {"type": "string"},
+    "artist": {"type": "string"},
+    "album": {"type": "string", "default": ""},
+    "durationMs": {"type": "integer", "minimum": 0, "default": 0},
+    "coverUrl": {"type": "string", "default": ""},
+    "audioUrl": {"type": "string", "default": "", "description": "Ephemeral; clear when saving to disk"}
+  }
+}

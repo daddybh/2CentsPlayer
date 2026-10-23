@@ -1,0 +1,54 @@
+{
+  "results": [
+    {
+      "detail": "passed",
+      "name": "预解析复用、元数据补全、歌词缓存与独立刷新",
+      "passed": true
+    },
+    {
+      "detail": "passed",
+      "name": "快速切歌、暂停与迟到请求",
+      "passed": true
+    },
+    {
+      "detail": "passed",
+      "name": "失效链接自动重试与手动重试刷新缓存",
+      "passed": true
+    },
+    {
+      "detail": "passed",
+      "name": "电台三首窗口跳过不可播歌曲",
+      "passed": true
+    },
+    {
+      "detail": "passed",
+      "name": "真实 AVPlayer 时长识别并跳过异常片段",
+      "passed": true
+    },
+    {
+      "detail": "passed",
+      "name": "关闭电台保留当前曲且不中断当前 AVPlayerItem",
+      "passed": true
+    },
+    {
+      "detail": "passed",
+      "name": "保存设置刷新候选且不打断普通播放",
+      "passed": true
+    },
+    {
+      "detail": "passed",
+      "name": "设置变更取消旧请求，暂停不会被新电台覆盖",
+      "passed": true
+    },
+    {
+      "detail": "passed",
+      "name": "过期电台自动重建，有效缓存暂停恢复",
+      "passed": true
+    },
+    {
+      "detail": "passed",
+      "name": "收藏随机播放保持完整歌曲集合",
+      "passed": true
+    }
+  ]
+}

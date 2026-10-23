@@ -1,0 +1,10 @@
+[
+  {"catalogMs":240000,"resolvedMs":30000,"isPreview":false,"accepted":false},
+  {"catalogMs":240000,"resolvedMs":120000,"isPreview":false,"accepted":false},
+  {"catalogMs":240000,"resolvedMs":168000,"isPreview":false,"accepted":true},
+  {"catalogMs":240000,"resolvedMs":240000,"isPreview":true,"accepted":false},
+  {"catalogMs":240000,"resolvedMs":0,"isPreview":false,"accepted":true},
+  {"catalogMs":45000,"resolvedMs":45000,"isPreview":false,"accepted":true},
+  {"catalogMs":0,"resolvedMs":30000,"isPreview":false,"accepted":false},
+  {"catalogMs":0,"resolvedMs":0,"isPreview":false,"accepted":true}
+]

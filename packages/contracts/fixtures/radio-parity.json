@@ -1,0 +1,4418 @@
+{
+  "feedback": [
+    {
+      "expected": {
+        "completion": null,
+        "skip": "STRONG_NEGATIVE"
+      },
+      "durationMs": 0,
+      "positionMs": 0
+    },
+    {
+      "expected": {
+        "completion": null,
+        "skip": "STRONG_NEGATIVE"
+      },
+      "durationMs": 180000,
+      "positionMs": 30000
+    },
+    {
+      "expected": {
+        "completion": null,
+        "skip": "STRONG_NEGATIVE"
+      },
+      "durationMs": 180000,
+      "positionMs": 30001
+    },
+    {
+      "expected": {
+        "completion": null,
+        "skip": "STRONG_NEGATIVE"
+      },
+      "durationMs": 180000,
+      "positionMs": 45000
+    },
+    {
+      "expected": {
+        "completion": null,
+        "skip": "MILD_NEGATIVE"
+      },
+      "durationMs": 180000,
+      "positionMs": 45001
+    },
+    {
+      "expected": {
+        "completion": null,
+        "skip": "MILD_NEGATIVE"
+      },
+      "durationMs": 240000,
+      "positionMs": 119999
+    },
+    {
+      "expected": {
+        "completion": "POSITIVE",
+        "skip": "MILD_NEGATIVE"
+      },
+      "durationMs": 0,
+      "positionMs": 120000
+    },
+    {
+      "expected": {
+        "completion": "POSITIVE",
+        "skip": "MILD_NEGATIVE"
+      },
+      "durationMs": 90000,
+      "positionMs": 63000
+    },
+    {
+      "expected": {
+        "completion": null,
+        "skip": "MILD_NEGATIVE"
+      },
+      "durationMs": 90000,
+      "positionMs": 62000
+    },
+    {
+      "expected": {
+        "completion": null,
+        "skip": "MILD_NEGATIVE"
+      },
+      "durationMs": 60000,
+      "positionMs": 50000
+    },
+    {
+      "expected": {
+        "completion": null,
+        "skip": "STRONG_NEGATIVE"
+      },
+      "durationMs": -1,
+      "positionMs": 0
+    },
+    {
+      "expected": {
+        "completion": null,
+        "skip": "STRONG_NEGATIVE"
+      },
+      "durationMs": 1000,
+      "positionMs": -1
+    }
+  ],
+  "rules": [
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason 0",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "0",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 0",
+            "album": "",
+            "source": "netease",
+            "id": "netease:0",
+            "title": "Song 0",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 1",
+          "retrievalSources": [],
+          "sourceRank": 1,
+          "track": {
+            "sourceId": "1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 1",
+            "album": "",
+            "source": "netease",
+            "id": "netease:1",
+            "title": "Song 1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 2",
+          "retrievalSources": [],
+          "sourceRank": 2,
+          "track": {
+            "sourceId": "2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 2",
+            "album": "",
+            "source": "netease",
+            "id": "netease:2",
+            "title": "Song 2",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 3",
+          "retrievalSources": [],
+          "sourceRank": 3,
+          "track": {
+            "sourceId": "3",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 3",
+            "album": "",
+            "source": "netease",
+            "id": "netease:3",
+            "title": "Song 3",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 4",
+          "retrievalSources": [],
+          "sourceRank": 4,
+          "track": {
+            "sourceId": "4",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 4",
+            "album": "",
+            "source": "netease",
+            "id": "netease:4",
+            "title": "Song 4",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 5",
+          "retrievalSources": [],
+          "sourceRank": 5,
+          "track": {
+            "sourceId": "5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 5",
+            "album": "",
+            "source": "netease",
+            "id": "netease:5",
+            "title": "Song 5",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 6",
+          "retrievalSources": [],
+          "sourceRank": 6,
+          "track": {
+            "sourceId": "6",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 6",
+            "album": "",
+            "source": "netease",
+            "id": "netease:6",
+            "title": "Song 6",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 7",
+          "retrievalSources": [],
+          "sourceRank": 7,
+          "track": {
+            "sourceId": "7",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 7",
+            "album": "",
+            "source": "netease",
+            "id": "netease:7",
+            "title": "Song 7",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 8",
+          "retrievalSources": [],
+          "sourceRank": 8,
+          "track": {
+            "sourceId": "8",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 8",
+            "album": "",
+            "source": "netease",
+            "id": "netease:8",
+            "title": "Song 8",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [],
+      "session": {},
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "song0::artist 0",
+            "id": "netease:0"
+          },
+          {
+            "score": 5,
+            "stableKey": "song1::artist 1",
+            "id": "netease:1"
+          },
+          {
+            "score": 5,
+            "stableKey": "song2::artist 2",
+            "id": "netease:2"
+          },
+          {
+            "score": 5,
+            "stableKey": "song3::artist 3",
+            "id": "netease:3"
+          },
+          {
+            "score": 5,
+            "stableKey": "song4::artist 4",
+            "id": "netease:4"
+          },
+          {
+            "score": 5,
+            "stableKey": "song5::artist 5",
+            "id": "netease:5"
+          },
+          {
+            "score": 5,
+            "stableKey": "song6::artist 6",
+            "id": "netease:6"
+          },
+          {
+            "score": 5,
+            "stableKey": "song7::artist 7",
+            "id": "netease:7"
+          },
+          {
+            "score": 5,
+            "stableKey": "song8::artist 8",
+            "id": "netease:8"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:0",
+          "netease:1",
+          "netease:2",
+          "netease:3",
+          "netease:4",
+          "netease:5"
+        ]
+      },
+      "name": "balanced-default"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason 0",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "0",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 0",
+            "album": "",
+            "source": "netease",
+            "id": "netease:0",
+            "title": "Song 0",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 1",
+          "retrievalSources": [],
+          "sourceRank": 1,
+          "track": {
+            "sourceId": "1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 1",
+            "album": "",
+            "source": "netease",
+            "id": "netease:1",
+            "title": "Song 1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 2",
+          "retrievalSources": [],
+          "sourceRank": 2,
+          "track": {
+            "sourceId": "2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 2",
+            "album": "",
+            "source": "netease",
+            "id": "netease:2",
+            "title": "Song 2",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 3",
+          "retrievalSources": [],
+          "sourceRank": 3,
+          "track": {
+            "sourceId": "3",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 3",
+            "album": "",
+            "source": "netease",
+            "id": "netease:3",
+            "title": "Song 3",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 4",
+          "retrievalSources": [],
+          "sourceRank": 4,
+          "track": {
+            "sourceId": "4",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 4",
+            "album": "",
+            "source": "netease",
+            "id": "netease:4",
+            "title": "Song 4",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 5",
+          "retrievalSources": [],
+          "sourceRank": 5,
+          "track": {
+            "sourceId": "5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 5",
+            "album": "",
+            "source": "netease",
+            "id": "netease:5",
+            "title": "Song 5",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 6",
+          "retrievalSources": [],
+          "sourceRank": 6,
+          "track": {
+            "sourceId": "6",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 6",
+            "album": "",
+            "source": "netease",
+            "id": "netease:6",
+            "title": "Song 6",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 7",
+          "retrievalSources": [],
+          "sourceRank": 7,
+          "track": {
+            "sourceId": "7",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 7",
+            "album": "",
+            "source": "netease",
+            "id": "netease:7",
+            "title": "Song 7",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 8",
+          "retrievalSources": [],
+          "sourceRank": 8,
+          "track": {
+            "sourceId": "8",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 8",
+            "album": "",
+            "source": "netease",
+            "id": "netease:8",
+            "title": "Song 8",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_POSITIVE",
+          "timestampMs": 2000000000000
+        }
+      ],
+      "session": {},
+      "expected": {
+        "boundary": "EXPANDING",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "song0::artist 0",
+            "id": "netease:0"
+          },
+          {
+            "score": 5,
+            "stableKey": "song1::artist 1",
+            "id": "netease:1"
+          },
+          {
+            "score": 5,
+            "stableKey": "song2::artist 2",
+            "id": "netease:2"
+          },
+          {
+            "score": 5,
+            "stableKey": "song3::artist 3",
+            "id": "netease:3"
+          },
+          {
+            "score": 5,
+            "stableKey": "song4::artist 4",
+            "id": "netease:4"
+          },
+          {
+            "score": 5,
+            "stableKey": "song5::artist 5",
+            "id": "netease:5"
+          },
+          {
+            "score": 5,
+            "stableKey": "song6::artist 6",
+            "id": "netease:6"
+          },
+          {
+            "score": 5,
+            "stableKey": "song7::artist 7",
+            "id": "netease:7"
+          },
+          {
+            "score": 5,
+            "stableKey": "song8::artist 8",
+            "id": "netease:8"
+          }
+        ],
+        "targets": [
+          3,
+          3,
+          1
+        ],
+        "avoidTrackIds": [
+          "netease:s1"
+        ],
+        "queue": [
+          "netease:0",
+          "netease:1",
+          "netease:2",
+          "netease:3",
+          "netease:4",
+          "netease:5"
+        ]
+      },
+      "name": "expanding-favorite"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason 0",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "0",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 0",
+            "album": "",
+            "source": "netease",
+            "id": "netease:0",
+            "title": "Song 0",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 1",
+          "retrievalSources": [],
+          "sourceRank": 1,
+          "track": {
+            "sourceId": "1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 1",
+            "album": "",
+            "source": "netease",
+            "id": "netease:1",
+            "title": "Song 1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 2",
+          "retrievalSources": [],
+          "sourceRank": 2,
+          "track": {
+            "sourceId": "2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 2",
+            "album": "",
+            "source": "netease",
+            "id": "netease:2",
+            "title": "Song 2",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 3",
+          "retrievalSources": [],
+          "sourceRank": 3,
+          "track": {
+            "sourceId": "3",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 3",
+            "album": "",
+            "source": "netease",
+            "id": "netease:3",
+            "title": "Song 3",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 4",
+          "retrievalSources": [],
+          "sourceRank": 4,
+          "track": {
+            "sourceId": "4",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 4",
+            "album": "",
+            "source": "netease",
+            "id": "netease:4",
+            "title": "Song 4",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 5",
+          "retrievalSources": [],
+          "sourceRank": 5,
+          "track": {
+            "sourceId": "5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 5",
+            "album": "",
+            "source": "netease",
+            "id": "netease:5",
+            "title": "Song 5",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 6",
+          "retrievalSources": [],
+          "sourceRank": 6,
+          "track": {
+            "sourceId": "6",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 6",
+            "album": "",
+            "source": "netease",
+            "id": "netease:6",
+            "title": "Song 6",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 7",
+          "retrievalSources": [],
+          "sourceRank": 7,
+          "track": {
+            "sourceId": "7",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 7",
+            "album": "",
+            "source": "netease",
+            "id": "netease:7",
+            "title": "Song 7",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 8",
+          "retrievalSources": [],
+          "sourceRank": 8,
+          "track": {
+            "sourceId": "8",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 8",
+            "album": "",
+            "source": "netease",
+            "id": "netease:8",
+            "title": "Song 8",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "n1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "X",
+            "album": "",
+            "source": "netease",
+            "id": "netease:n1",
+            "title": "Song n1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1999999998000
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "n2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Y",
+            "album": "",
+            "source": "netease",
+            "id": "netease:n2",
+            "title": "Song n2",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1999999999000
+        }
+      ],
+      "session": {},
+      "expected": {
+        "boundary": "RECOVERING",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [
+          "netease:n1",
+          "netease:n2"
+        ],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "song0::artist 0",
+            "id": "netease:0"
+          },
+          {
+            "score": 5,
+            "stableKey": "song1::artist 1",
+            "id": "netease:1"
+          },
+          {
+            "score": 5,
+            "stableKey": "song2::artist 2",
+            "id": "netease:2"
+          },
+          {
+            "score": 5,
+            "stableKey": "song3::artist 3",
+            "id": "netease:3"
+          },
+          {
+            "score": 5,
+            "stableKey": "song4::artist 4",
+            "id": "netease:4"
+          },
+          {
+            "score": 5,
+            "stableKey": "song5::artist 5",
+            "id": "netease:5"
+          },
+          {
+            "score": 5,
+            "stableKey": "song6::artist 6",
+            "id": "netease:6"
+          },
+          {
+            "score": 5,
+            "stableKey": "song7::artist 7",
+            "id": "netease:7"
+          },
+          {
+            "score": 5,
+            "stableKey": "song8::artist 8",
+            "id": "netease:8"
+          }
+        ],
+        "targets": [
+          5,
+          1,
+          0
+        ],
+        "avoidTrackIds": [
+          "netease:n1",
+          "netease:n2"
+        ],
+        "queue": [
+          "netease:0",
+          "netease:1",
+          "netease:2",
+          "netease:3"
+        ]
+      },
+      "name": "recover-after-two-early-skips"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason 0",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "0",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 0",
+            "album": "",
+            "source": "netease",
+            "id": "netease:0",
+            "title": "Song 0",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 1",
+          "retrievalSources": [],
+          "sourceRank": 1,
+          "track": {
+            "sourceId": "1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 1",
+            "album": "",
+            "source": "netease",
+            "id": "netease:1",
+            "title": "Song 1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 2",
+          "retrievalSources": [],
+          "sourceRank": 2,
+          "track": {
+            "sourceId": "2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 2",
+            "album": "",
+            "source": "netease",
+            "id": "netease:2",
+            "title": "Song 2",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 3",
+          "retrievalSources": [],
+          "sourceRank": 3,
+          "track": {
+            "sourceId": "3",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 3",
+            "album": "",
+            "source": "netease",
+            "id": "netease:3",
+            "title": "Song 3",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 4",
+          "retrievalSources": [],
+          "sourceRank": 4,
+          "track": {
+            "sourceId": "4",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 4",
+            "album": "",
+            "source": "netease",
+            "id": "netease:4",
+            "title": "Song 4",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 5",
+          "retrievalSources": [],
+          "sourceRank": 5,
+          "track": {
+            "sourceId": "5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 5",
+            "album": "",
+            "source": "netease",
+            "id": "netease:5",
+            "title": "Song 5",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 6",
+          "retrievalSources": [],
+          "sourceRank": 6,
+          "track": {
+            "sourceId": "6",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 6",
+            "album": "",
+            "source": "netease",
+            "id": "netease:6",
+            "title": "Song 6",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 7",
+          "retrievalSources": [],
+          "sourceRank": 7,
+          "track": {
+            "sourceId": "7",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 7",
+            "album": "",
+            "source": "netease",
+            "id": "netease:7",
+            "title": "Song 7",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 8",
+          "retrievalSources": [],
+          "sourceRank": 8,
+          "track": {
+            "sourceId": "8",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 8",
+            "album": "",
+            "source": "netease",
+            "id": "netease:8",
+            "title": "Song 8",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [],
+      "session": {
+        "favoritedTrackIds": [
+          "netease:s4"
+        ],
+        "recentSeedIds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ]
+      },
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s4",
+          "netease:s5",
+          "netease:s1"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "song0::artist 0",
+            "id": "netease:0"
+          },
+          {
+            "score": 5,
+            "stableKey": "song1::artist 1",
+            "id": "netease:1"
+          },
+          {
+            "score": 5,
+            "stableKey": "song2::artist 2",
+            "id": "netease:2"
+          },
+          {
+            "score": 5,
+            "stableKey": "song3::artist 3",
+            "id": "netease:3"
+          },
+          {
+            "score": 5,
+            "stableKey": "song4::artist 4",
+            "id": "netease:4"
+          },
+          {
+            "score": 5,
+            "stableKey": "song5::artist 5",
+            "id": "netease:5"
+          },
+          {
+            "score": 5,
+            "stableKey": "song6::artist 6",
+            "id": "netease:6"
+          },
+          {
+            "score": 5,
+            "stableKey": "song7::artist 7",
+            "id": "netease:7"
+          },
+          {
+            "score": 5,
+            "stableKey": "song8::artist 8",
+            "id": "netease:8"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:0",
+          "netease:1",
+          "netease:2",
+          "netease:3",
+          "netease:4",
+          "netease:5"
+        ]
+      },
+      "name": "rotation-and-session-feedback"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "k1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "kuwo",
+          "id": "kuwo:k1",
+          "title": "Song k1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "k2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "kuwo",
+          "id": "kuwo:k2",
+          "title": "Song k2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "k3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "kuwo",
+          "id": "kuwo:k3",
+          "title": "Song k3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "k4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "kuwo",
+          "id": "kuwo:k4",
+          "title": "Song k4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason 0",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "0",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 0",
+            "album": "",
+            "source": "netease",
+            "id": "netease:0",
+            "title": "Song 0",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 1",
+          "retrievalSources": [],
+          "sourceRank": 1,
+          "track": {
+            "sourceId": "1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 1",
+            "album": "",
+            "source": "netease",
+            "id": "netease:1",
+            "title": "Song 1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 2",
+          "retrievalSources": [],
+          "sourceRank": 2,
+          "track": {
+            "sourceId": "2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 2",
+            "album": "",
+            "source": "netease",
+            "id": "netease:2",
+            "title": "Song 2",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 3",
+          "retrievalSources": [],
+          "sourceRank": 3,
+          "track": {
+            "sourceId": "3",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 3",
+            "album": "",
+            "source": "netease",
+            "id": "netease:3",
+            "title": "Song 3",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 4",
+          "retrievalSources": [],
+          "sourceRank": 4,
+          "track": {
+            "sourceId": "4",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 4",
+            "album": "",
+            "source": "netease",
+            "id": "netease:4",
+            "title": "Song 4",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 5",
+          "retrievalSources": [],
+          "sourceRank": 5,
+          "track": {
+            "sourceId": "5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 5",
+            "album": "",
+            "source": "netease",
+            "id": "netease:5",
+            "title": "Song 5",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 6",
+          "retrievalSources": [],
+          "sourceRank": 6,
+          "track": {
+            "sourceId": "6",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 6",
+            "album": "",
+            "source": "netease",
+            "id": "netease:6",
+            "title": "Song 6",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 7",
+          "retrievalSources": [],
+          "sourceRank": 7,
+          "track": {
+            "sourceId": "7",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 7",
+            "album": "",
+            "source": "netease",
+            "id": "netease:7",
+            "title": "Song 7",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 8",
+          "retrievalSources": [],
+          "sourceRank": 8,
+          "track": {
+            "sourceId": "8",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 8",
+            "album": "",
+            "source": "netease",
+            "id": "netease:8",
+            "title": "Song 8",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [],
+      "session": {},
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "kuwo:k1",
+          "kuwo:k3",
+          "netease:s5"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "song0::artist 0",
+            "id": "netease:0"
+          },
+          {
+            "score": 5,
+            "stableKey": "song1::artist 1",
+            "id": "netease:1"
+          },
+          {
+            "score": 5,
+            "stableKey": "song2::artist 2",
+            "id": "netease:2"
+          },
+          {
+            "score": 5,
+            "stableKey": "song3::artist 3",
+            "id": "netease:3"
+          },
+          {
+            "score": 5,
+            "stableKey": "song4::artist 4",
+            "id": "netease:4"
+          },
+          {
+            "score": 5,
+            "stableKey": "song5::artist 5",
+            "id": "netease:5"
+          },
+          {
+            "score": 5,
+            "stableKey": "song6::artist 6",
+            "id": "netease:6"
+          },
+          {
+            "score": 5,
+            "stableKey": "song7::artist 7",
+            "id": "netease:7"
+          },
+          {
+            "score": 5,
+            "stableKey": "song8::artist 8",
+            "id": "netease:8"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:0",
+          "netease:1",
+          "netease:2",
+          "netease:3",
+          "netease:4",
+          "netease:5"
+        ]
+      },
+      "name": "distinct-artist-and-netease-required"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason 0",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "0",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 0",
+            "album": "",
+            "source": "netease",
+            "id": "netease:0",
+            "title": "Song 0",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 1",
+          "retrievalSources": [],
+          "sourceRank": 1,
+          "track": {
+            "sourceId": "1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 1",
+            "album": "",
+            "source": "netease",
+            "id": "netease:1",
+            "title": "Song 1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 2",
+          "retrievalSources": [],
+          "sourceRank": 2,
+          "track": {
+            "sourceId": "2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 2",
+            "album": "",
+            "source": "netease",
+            "id": "netease:2",
+            "title": "Song 2",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 3",
+          "retrievalSources": [],
+          "sourceRank": 3,
+          "track": {
+            "sourceId": "3",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 3",
+            "album": "",
+            "source": "netease",
+            "id": "netease:3",
+            "title": "Song 3",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 4",
+          "retrievalSources": [],
+          "sourceRank": 4,
+          "track": {
+            "sourceId": "4",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 4",
+            "album": "",
+            "source": "netease",
+            "id": "netease:4",
+            "title": "Song 4",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 5",
+          "retrievalSources": [],
+          "sourceRank": 5,
+          "track": {
+            "sourceId": "5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 5",
+            "album": "",
+            "source": "netease",
+            "id": "netease:5",
+            "title": "Song 5",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 6",
+          "retrievalSources": [],
+          "sourceRank": 6,
+          "track": {
+            "sourceId": "6",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 6",
+            "album": "",
+            "source": "netease",
+            "id": "netease:6",
+            "title": "Song 6",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 7",
+          "retrievalSources": [],
+          "sourceRank": 7,
+          "track": {
+            "sourceId": "7",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 7",
+            "album": "",
+            "source": "netease",
+            "id": "netease:7",
+            "title": "Song 7",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 8",
+          "retrievalSources": [],
+          "sourceRank": 8,
+          "track": {
+            "sourceId": "8",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 8",
+            "album": "",
+            "source": "netease",
+            "id": "netease:8",
+            "title": "Song 8",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s3",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "C",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s3",
+            "title": "Song s3",
+            "durationMs": 180000
+          },
+          "type": "POSITIVE",
+          "timestampMs": 1997321600000
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "B",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s2",
+            "title": "Song s2",
+            "durationMs": 180000
+          },
+          "type": "MILD_NEGATIVE",
+          "timestampMs": 1999308800000
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1999913600000
+        }
+      ],
+      "session": {},
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s3",
+          "netease:s2",
+          "netease:s4"
+        ],
+        "negativeTrackIds": [
+          "netease:s1"
+        ],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "song0::artist 0",
+            "id": "netease:0"
+          },
+          {
+            "score": 5,
+            "stableKey": "song1::artist 1",
+            "id": "netease:1"
+          },
+          {
+            "score": 5,
+            "stableKey": "song2::artist 2",
+            "id": "netease:2"
+          },
+          {
+            "score": 5,
+            "stableKey": "song3::artist 3",
+            "id": "netease:3"
+          },
+          {
+            "score": 5,
+            "stableKey": "song4::artist 4",
+            "id": "netease:4"
+          },
+          {
+            "score": 5,
+            "stableKey": "song5::artist 5",
+            "id": "netease:5"
+          },
+          {
+            "score": 5,
+            "stableKey": "song6::artist 6",
+            "id": "netease:6"
+          },
+          {
+            "score": 5,
+            "stableKey": "song7::artist 7",
+            "id": "netease:7"
+          },
+          {
+            "score": 5,
+            "stableKey": "song8::artist 8",
+            "id": "netease:8"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [
+          "netease:s1"
+        ],
+        "queue": [
+          "netease:0",
+          "netease:1",
+          "netease:2",
+          "netease:3",
+          "netease:4",
+          "netease:5"
+        ]
+      },
+      "name": "negative-seed-filter-and-expiry"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason 0",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "0",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 0",
+            "album": "",
+            "source": "netease",
+            "id": "netease:0",
+            "title": "Song 0",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 1",
+          "retrievalSources": [],
+          "sourceRank": 1,
+          "track": {
+            "sourceId": "1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 1",
+            "album": "",
+            "source": "netease",
+            "id": "netease:1",
+            "title": "Song 1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 2",
+          "retrievalSources": [],
+          "sourceRank": 2,
+          "track": {
+            "sourceId": "2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 2",
+            "album": "",
+            "source": "netease",
+            "id": "netease:2",
+            "title": "Song 2",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 3",
+          "retrievalSources": [],
+          "sourceRank": 3,
+          "track": {
+            "sourceId": "3",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 3",
+            "album": "",
+            "source": "netease",
+            "id": "netease:3",
+            "title": "Song 3",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 4",
+          "retrievalSources": [],
+          "sourceRank": 4,
+          "track": {
+            "sourceId": "4",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 4",
+            "album": "",
+            "source": "netease",
+            "id": "netease:4",
+            "title": "Song 4",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 5",
+          "retrievalSources": [],
+          "sourceRank": 5,
+          "track": {
+            "sourceId": "5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 5",
+            "album": "",
+            "source": "netease",
+            "id": "netease:5",
+            "title": "Song 5",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 6",
+          "retrievalSources": [],
+          "sourceRank": 6,
+          "track": {
+            "sourceId": "6",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 6",
+            "album": "",
+            "source": "netease",
+            "id": "netease:6",
+            "title": "Song 6",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 7",
+          "retrievalSources": [],
+          "sourceRank": 7,
+          "track": {
+            "sourceId": "7",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 7",
+            "album": "",
+            "source": "netease",
+            "id": "netease:7",
+            "title": "Song 7",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 8",
+          "retrievalSources": [],
+          "sourceRank": 8,
+          "track": {
+            "sourceId": "8",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 8",
+            "album": "",
+            "source": "netease",
+            "id": "netease:8",
+            "title": "Song 8",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [
+        {
+          "inRadio": false,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "E",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s5",
+            "title": "Song s5",
+            "durationMs": 180000
+          },
+          "type": "STRONG_POSITIVE",
+          "timestampMs": 1996544000000
+        },
+        {
+          "inRadio": false,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "E",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s5",
+            "title": "Song s5",
+            "durationMs": 180000
+          },
+          "type": "STRONG_POSITIVE",
+          "timestampMs": 1996544000000
+        },
+        {
+          "inRadio": false,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "E",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s5",
+            "title": "Song s5",
+            "durationMs": 180000
+          },
+          "type": "STRONG_POSITIVE",
+          "timestampMs": 1996544000000
+        },
+        {
+          "inRadio": false,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "E",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s5",
+            "title": "Song s5",
+            "durationMs": 180000
+          },
+          "type": "STRONG_POSITIVE",
+          "timestampMs": 1996544000000
+        },
+        {
+          "inRadio": false,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1996544000000
+        }
+      ],
+      "session": {},
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s5",
+          "netease:s2",
+          "netease:s1"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "song0::artist 0",
+            "id": "netease:0"
+          },
+          {
+            "score": 5,
+            "stableKey": "song1::artist 1",
+            "id": "netease:1"
+          },
+          {
+            "score": 5,
+            "stableKey": "song2::artist 2",
+            "id": "netease:2"
+          },
+          {
+            "score": 5,
+            "stableKey": "song3::artist 3",
+            "id": "netease:3"
+          },
+          {
+            "score": 5,
+            "stableKey": "song4::artist 4",
+            "id": "netease:4"
+          },
+          {
+            "score": 5,
+            "stableKey": "song5::artist 5",
+            "id": "netease:5"
+          },
+          {
+            "score": 5,
+            "stableKey": "song6::artist 6",
+            "id": "netease:6"
+          },
+          {
+            "score": 5,
+            "stableKey": "song7::artist 7",
+            "id": "netease:7"
+          },
+          {
+            "score": 5,
+            "stableKey": "song8::artist 8",
+            "id": "netease:8"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:0",
+          "netease:1",
+          "netease:2",
+          "netease:3",
+          "netease:4",
+          "netease:5"
+        ]
+      },
+      "name": "long-term-taste-ranks-seeds"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason m1",
+          "retrievalSources": [
+            "netease-simi",
+            "other"
+          ],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "m1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Z",
+            "album": "",
+            "source": "netease",
+            "id": "netease:m1",
+            "title": "Song m1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": [
+            "netease:s1",
+            "netease:s3"
+          ]
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason m2",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "m2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Z",
+            "album": "",
+            "source": "netease",
+            "id": "netease:m2",
+            "title": "Song m2",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": [
+            "netease:s2"
+          ]
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason m1",
+          "retrievalSources": [
+            "third"
+          ],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "m1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Z",
+            "album": "",
+            "source": "kuwo",
+            "id": "kuwo:m1",
+            "title": "Song m1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": [
+            "netease:s2"
+          ]
+        }
+      ],
+      "operations": [],
+      "session": {},
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 95,
+            "stableKey": "songm1::z",
+            "id": "netease:m1"
+          },
+          {
+            "score": 35,
+            "stableKey": "songm2::z",
+            "id": "netease:m2"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:m1",
+          "netease:m2"
+        ]
+      },
+      "name": "multi-seed-source-scoring"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason a",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "a",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "X",
+            "album": "",
+            "source": "netease",
+            "id": "netease:a",
+            "title": "Song a",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason b",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "b",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Y",
+            "album": "",
+            "source": "netease",
+            "id": "netease:b",
+            "title": "Song b",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason c",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "c",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Z",
+            "album": "",
+            "source": "netease",
+            "id": "netease:c",
+            "title": "Song c",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "n1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "X",
+            "album": "",
+            "source": "netease",
+            "id": "netease:n1",
+            "title": "Song n1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1999999999000
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "n2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "X",
+            "album": "",
+            "source": "netease",
+            "id": "netease:n2",
+            "title": "Song n2",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1999999999500
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "p1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Y",
+            "album": "",
+            "source": "netease",
+            "id": "netease:p1",
+            "title": "Song p1",
+            "durationMs": 180000
+          },
+          "type": "POSITIVE",
+          "timestampMs": 2000000000000
+        }
+      ],
+      "session": {},
+      "expected": {
+        "boundary": "RECOVERING",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [
+          "netease:n1",
+          "netease:n2"
+        ],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "songc::z",
+            "id": "netease:c"
+          },
+          {
+            "score": -1,
+            "stableKey": "songb::y",
+            "id": "netease:b"
+          },
+          {
+            "score": -48,
+            "stableKey": "songa::x",
+            "id": "netease:a"
+          }
+        ],
+        "targets": [
+          5,
+          1,
+          0
+        ],
+        "avoidTrackIds": [
+          "netease:n1",
+          "netease:n2",
+          "netease:p1"
+        ],
+        "queue": [
+          "netease:c",
+          "netease:b",
+          "netease:a"
+        ]
+      },
+      "name": "recent-and-negative-artist-penalties"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason different",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "different",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "kuwo",
+            "id": "kuwo:different",
+            "title": "Same Song",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason b",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "b",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:b",
+            "title": "New",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason c",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "c",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "B",
+            "album": "",
+            "source": "netease",
+            "id": "netease:c",
+            "title": "Song c",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [],
+      "session": {
+        "queuedRecommendations": [
+          {
+            "reason": "",
+            "track": {
+              "sourceId": "existing",
+              "coverUrl": "",
+              "audioUrl": "",
+              "artist": "A",
+              "album": "",
+              "source": "netease",
+              "id": "netease:existing",
+              "title": "Same Song",
+              "durationMs": 180000
+            }
+          }
+        ]
+      },
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "new::a",
+            "id": "netease:b"
+          },
+          {
+            "score": 5,
+            "stableKey": "samesong::a",
+            "id": "kuwo:different"
+          },
+          {
+            "score": 5,
+            "stableKey": "songc::b",
+            "id": "netease:c"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [
+          "netease:existing"
+        ],
+        "queue": [
+          "netease:c",
+          "netease:b"
+        ]
+      },
+      "name": "cross-source-queue-dedupe"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "surprise",
+          "reason": "reason su",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "su",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "X",
+            "album": "",
+            "source": "netease",
+            "id": "netease:su",
+            "title": "Song su",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": [
+            "netease:s1"
+          ]
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason a",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "a",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Y",
+            "album": "",
+            "source": "netease",
+            "id": "netease:a",
+            "title": "Song a",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason b",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "b",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Z",
+            "album": "",
+            "source": "netease",
+            "id": "netease:b",
+            "title": "Song b",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason c",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "c",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "W",
+            "album": "",
+            "source": "netease",
+            "id": "netease:c",
+            "title": "Song c",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason d",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "d",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Q",
+            "album": "",
+            "source": "netease",
+            "id": "netease:d",
+            "title": "Song d",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [],
+      "session": {},
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 45,
+            "stableKey": "songsu::x",
+            "id": "netease:su"
+          },
+          {
+            "score": 5,
+            "stableKey": "songa::y",
+            "id": "netease:a"
+          },
+          {
+            "score": 5,
+            "stableKey": "songb::z",
+            "id": "netease:b"
+          },
+          {
+            "score": 5,
+            "stableKey": "songc::w",
+            "id": "netease:c"
+          },
+          {
+            "score": 5,
+            "stableKey": "songd::q",
+            "id": "netease:d"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:su",
+          "netease:a",
+          "netease:b",
+          "netease:c",
+          "netease:d"
+        ]
+      },
+      "name": "surprise-is-not-first-choice"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason a",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "a",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "X",
+            "album": "",
+            "source": "netease",
+            "id": "netease:a",
+            "title": "Song a",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": [
+            "netease:s1"
+          ]
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason b",
+          "retrievalSources": [],
+          "sourceRank": 1,
+          "track": {
+            "sourceId": "b",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Y",
+            "album": "",
+            "source": "netease",
+            "id": "netease:b",
+            "title": "Song b",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": [
+            "netease:s1"
+          ]
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason c",
+          "retrievalSources": [],
+          "sourceRank": 2,
+          "track": {
+            "sourceId": "c",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Z",
+            "album": "",
+            "source": "netease",
+            "id": "netease:c",
+            "title": "Song c",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": [
+            "netease:s2"
+          ]
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason d",
+          "retrievalSources": [],
+          "sourceRank": 3,
+          "track": {
+            "sourceId": "d",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Q",
+            "album": "",
+            "source": "netease",
+            "id": "netease:d",
+            "title": "Song d",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": [
+            "netease:s3"
+          ]
+        }
+      ],
+      "operations": [],
+      "session": {},
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 45,
+            "stableKey": "songa::x",
+            "id": "netease:a"
+          },
+          {
+            "score": 45,
+            "stableKey": "songb::y",
+            "id": "netease:b"
+          },
+          {
+            "score": 35,
+            "stableKey": "songc::z",
+            "id": "netease:c"
+          },
+          {
+            "score": 25,
+            "stableKey": "songd::q",
+            "id": "netease:d"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:a",
+          "netease:c",
+          "netease:d",
+          "netease:b"
+        ]
+      },
+      "name": "balance-multiple-seeds"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason 0",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "0",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 0",
+            "album": "",
+            "source": "netease",
+            "id": "netease:0",
+            "title": "Song 0",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 1",
+          "retrievalSources": [],
+          "sourceRank": 1,
+          "track": {
+            "sourceId": "1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 1",
+            "album": "",
+            "source": "netease",
+            "id": "netease:1",
+            "title": "Song 1",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 2",
+          "retrievalSources": [],
+          "sourceRank": 2,
+          "track": {
+            "sourceId": "2",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 2",
+            "album": "",
+            "source": "netease",
+            "id": "netease:2",
+            "title": "Song 2",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 3",
+          "retrievalSources": [],
+          "sourceRank": 3,
+          "track": {
+            "sourceId": "3",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 3",
+            "album": "",
+            "source": "netease",
+            "id": "netease:3",
+            "title": "Song 3",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 4",
+          "retrievalSources": [],
+          "sourceRank": 4,
+          "track": {
+            "sourceId": "4",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 4",
+            "album": "",
+            "source": "netease",
+            "id": "netease:4",
+            "title": "Song 4",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 5",
+          "retrievalSources": [],
+          "sourceRank": 5,
+          "track": {
+            "sourceId": "5",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 5",
+            "album": "",
+            "source": "netease",
+            "id": "netease:5",
+            "title": "Song 5",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 6",
+          "retrievalSources": [],
+          "sourceRank": 6,
+          "track": {
+            "sourceId": "6",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 6",
+            "album": "",
+            "source": "netease",
+            "id": "netease:6",
+            "title": "Song 6",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 7",
+          "retrievalSources": [],
+          "sourceRank": 7,
+          "track": {
+            "sourceId": "7",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 7",
+            "album": "",
+            "source": "netease",
+            "id": "netease:7",
+            "title": "Song 7",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason 8",
+          "retrievalSources": [],
+          "sourceRank": 8,
+          "track": {
+            "sourceId": "8",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist 8",
+            "album": "",
+            "source": "netease",
+            "id": "netease:8",
+            "title": "Song 8",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [],
+      "session": {
+        "playedTrackIds": [
+          "netease:1"
+        ],
+        "unavailableTrackIds": [
+          "netease:3"
+        ],
+        "skippedTrackIds": [
+          "netease:2"
+        ],
+        "queuedRecommendations": [
+          {
+            "reason": "",
+            "track": {
+              "sourceId": "0",
+              "coverUrl": "",
+              "audioUrl": "",
+              "artist": "Artist 0",
+              "album": "",
+              "source": "netease",
+              "id": "netease:0",
+              "title": "Song 0",
+              "durationMs": 180000
+            }
+          }
+        ]
+      },
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [
+          "netease:2"
+        ],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "song4::artist 4",
+            "id": "netease:4"
+          },
+          {
+            "score": 5,
+            "stableKey": "song5::artist 5",
+            "id": "netease:5"
+          },
+          {
+            "score": 5,
+            "stableKey": "song6::artist 6",
+            "id": "netease:6"
+          },
+          {
+            "score": 5,
+            "stableKey": "song7::artist 7",
+            "id": "netease:7"
+          },
+          {
+            "score": 5,
+            "stableKey": "song8::artist 8",
+            "id": "netease:8"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [
+          "netease:0",
+          "netease:1",
+          "netease:3"
+        ],
+        "queue": [
+          "netease:4",
+          "netease:5",
+          "netease:6",
+          "netease:7",
+          "netease:8"
+        ]
+      },
+      "name": "avoid-queued-played-skipped-unavailable"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A & B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C.D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason a",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "a",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "C.D",
+            "album": "",
+            "source": "netease",
+            "id": "netease:a",
+            "title": "Hello!",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason b",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "b",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "C D",
+            "album": "",
+            "source": "netease",
+            "id": "netease:b",
+            "title": "Hello",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason c",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "c",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A / B",
+            "album": "",
+            "source": "netease",
+            "id": "netease:c",
+            "title": "Hi",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [],
+      "session": {},
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "hello::c d",
+            "id": "netease:b"
+          },
+          {
+            "score": 5,
+            "stableKey": "hello::c.d",
+            "id": "netease:a"
+          },
+          {
+            "score": 5,
+            "stableKey": "hi::a",
+            "id": "netease:c"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:b",
+          "netease:a",
+          "netease:c"
+        ]
+      },
+      "name": "punctuation-and-duet-identity"
+    },
+    {
+      "favorites": [
+        {
+          "sourceId": "s1",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "A",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s1",
+          "title": "Song s1",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s2",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "B",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s2",
+          "title": "Song s2",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s3",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "C",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s3",
+          "title": "Song s3",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s4",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "D",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s4",
+          "title": "Song s4",
+          "durationMs": 180000
+        },
+        {
+          "sourceId": "s5",
+          "coverUrl": "",
+          "audioUrl": "",
+          "artist": "E",
+          "album": "",
+          "source": "netease",
+          "id": "netease:s5",
+          "title": "Song s5",
+          "durationMs": 180000
+        }
+      ],
+      "candidates": [
+        {
+          "bucket": "safe",
+          "reason": "reason x",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "x",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A.B",
+            "album": "",
+            "source": "kuwo",
+            "id": "kuwo:x",
+            "title": "Hello",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        },
+        {
+          "bucket": "safe",
+          "reason": "reason y",
+          "retrievalSources": [],
+          "sourceRank": 0,
+          "track": {
+            "sourceId": "y",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "B",
+            "album": "",
+            "source": "netease",
+            "id": "netease:y",
+            "title": "Other",
+            "durationMs": 180000
+          },
+          "matchedSeedIds": []
+        }
+      ],
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "exposure",
+          "track": {
+            "sourceId": "old",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A.B",
+            "album": "",
+            "source": "netease",
+            "id": "netease:old",
+            "title": "Hello!",
+            "durationMs": 180000
+          },
+          "timestampMs": 2000000000000
+        }
+      ],
+      "session": {},
+      "expected": {
+        "boundary": "BALANCED",
+        "seeds": [
+          "netease:s1",
+          "netease:s2",
+          "netease:s3"
+        ],
+        "negativeTrackIds": [],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "other::b",
+            "id": "netease:y"
+          }
+        ],
+        "targets": [
+          4,
+          2,
+          1
+        ],
+        "avoidTrackIds": [
+          "netease:old"
+        ],
+        "queue": [
+          "netease:y"
+        ]
+      },
+      "name": "recent-exposure-cross-source"
+    }
+  ],
+  "histories": [
+    {
+      "operations": [
+        {
+          "inRadio": false,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_POSITIVE",
+          "timestampMs": 1999913600000
+        },
+        {
+          "inRadio": false,
+          "action": "exposure",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "timestampMs": 2000000000000
+        }
+      ],
+      "expected": {
+        "recentTrackKeys": [],
+        "artists": [
+          {
+            "negative": 0,
+            "plays": 1,
+            "positive": 2,
+            "key": "a"
+          }
+        ],
+        "positiveArtistKeys": [],
+        "negativeTrackIds": [],
+        "negativeArtistKeys": [],
+        "recentSeedIds": [],
+        "positiveTrackIds": [],
+        "recentArtistKeys": [],
+        "events": [],
+        "tracks": [
+          "songs1::a|true"
+        ],
+        "recentTrackIds": []
+      },
+      "name": "ordinary-does-not-affect-short-term"
+    },
+    {
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "old",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist old",
+            "album": "",
+            "source": "netease",
+            "id": "netease:old",
+            "title": "Song old",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1997407999999
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "edge",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist edge",
+            "album": "",
+            "source": "netease",
+            "id": "netease:edge",
+            "title": "Song edge",
+            "durationMs": 180000
+          },
+          "type": "POSITIVE",
+          "timestampMs": 1997408000000
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "expiredmild",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist expiredmild",
+            "album": "",
+            "source": "netease",
+            "id": "netease:expiredmild",
+            "title": "Song expiredmild",
+            "durationMs": 180000
+          },
+          "type": "MILD_NEGATIVE",
+          "timestampMs": 1999395199999
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "mild",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "Artist mild",
+            "album": "",
+            "source": "netease",
+            "id": "netease:mild",
+            "title": "Song mild",
+            "durationMs": 180000
+          },
+          "type": "MILD_NEGATIVE",
+          "timestampMs": 1999395200000
+        }
+      ],
+      "expected": {
+        "recentTrackKeys": [],
+        "artists": [
+          {
+            "negative": 0,
+            "plays": 0,
+            "positive": 1,
+            "key": "artist edge"
+          },
+          {
+            "negative": 1,
+            "plays": 0,
+            "positive": 0,
+            "key": "artist mild"
+          },
+          {
+            "negative": 1,
+            "plays": 0,
+            "positive": 0,
+            "key": "artist expiredmild"
+          },
+          {
+            "negative": 2,
+            "plays": 0,
+            "positive": 0,
+            "key": "artist old"
+          }
+        ],
+        "positiveArtistKeys": [
+          "artist edge"
+        ],
+        "negativeTrackIds": [
+          "netease:mild"
+        ],
+        "negativeArtistKeys": [],
+        "recentSeedIds": [],
+        "positiveTrackIds": [
+          "netease:edge"
+        ],
+        "recentArtistKeys": [
+          "artist mild",
+          "artist edge"
+        ],
+        "events": [
+          "netease:edge|POSITIVE",
+          "netease:mild|MILD_NEGATIVE"
+        ],
+        "tracks": [
+          "songmild::artistmild|false",
+          "songexpiredmild::artistexpiredmild|false",
+          "songedge::artistedge|true",
+          "songold::artistold|false"
+        ],
+        "recentTrackIds": [
+          "netease:mild",
+          "netease:edge"
+        ]
+      },
+      "name": "expiration-boundaries"
+    },
+    {
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1999999997000
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_POSITIVE",
+          "timestampMs": 1999999999000
+        }
+      ],
+      "expected": {
+        "recentTrackKeys": [],
+        "artists": [
+          {
+            "negative": 2,
+            "plays": 0,
+            "positive": 2,
+            "key": "a"
+          }
+        ],
+        "positiveArtistKeys": [
+          "a"
+        ],
+        "negativeTrackIds": [],
+        "negativeArtistKeys": [],
+        "recentSeedIds": [],
+        "positiveTrackIds": [
+          "netease:s1"
+        ],
+        "recentArtistKeys": [
+          "a"
+        ],
+        "events": [
+          "netease:s1|STRONG_NEGATIVE",
+          "netease:s1|STRONG_POSITIVE"
+        ],
+        "tracks": [
+          "songs1::a|true"
+        ],
+        "recentTrackIds": [
+          "netease:s1"
+        ]
+      },
+      "name": "latest-positive-overrides-negative"
+    },
+    {
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1999999999000
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 2000000000000
+        }
+      ],
+      "expected": {
+        "recentTrackKeys": [],
+        "artists": [
+          {
+            "negative": 4,
+            "plays": 0,
+            "positive": 0,
+            "key": "a"
+          }
+        ],
+        "positiveArtistKeys": [],
+        "negativeTrackIds": [
+          "netease:s1"
+        ],
+        "negativeArtistKeys": [],
+        "recentSeedIds": [],
+        "positiveTrackIds": [],
+        "recentArtistKeys": [
+          "a"
+        ],
+        "events": [
+          "netease:s1|STRONG_NEGATIVE",
+          "netease:s1|STRONG_NEGATIVE"
+        ],
+        "tracks": [
+          "songs1::a|false"
+        ],
+        "recentTrackIds": [
+          "netease:s1"
+        ]
+      },
+      "name": "one-song-cannot-condemn-artist"
+    },
+    {
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_POSITIVE",
+          "timestampMs": 1999999997000
+        },
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 1999999998000
+        },
+        {
+          "trackId": "netease:s1",
+          "action": "undo",
+          "timestampMs": 2000000000000
+        }
+      ],
+      "expected": {
+        "recentTrackKeys": [],
+        "artists": [
+          {
+            "negative": 0,
+            "plays": 0,
+            "positive": 2,
+            "key": "a"
+          }
+        ],
+        "positiveArtistKeys": [
+          "a"
+        ],
+        "negativeTrackIds": [],
+        "negativeArtistKeys": [],
+        "recentSeedIds": [],
+        "positiveTrackIds": [
+          "netease:s1"
+        ],
+        "recentArtistKeys": [
+          "a"
+        ],
+        "events": [
+          "netease:s1|STRONG_POSITIVE"
+        ],
+        "tracks": [
+          "songs1::a|false"
+        ],
+        "recentTrackIds": [
+          "netease:s1"
+        ]
+      },
+      "name": "undo-dislike-preserves-long-term-counts"
+    },
+    {
+      "operations": [
+        {
+          "action": "seeds",
+          "ids": [
+            "s0",
+            "s1",
+            "s2",
+            "s3",
+            "s4",
+            "s5",
+            "s6",
+            "s7",
+            "s8",
+            "s9",
+            "s10",
+            "s11"
+          ]
+        },
+        {
+          "action": "seeds",
+          "ids": [
+            "s5",
+            "s9",
+            "s12"
+          ]
+        }
+      ],
+      "expected": {
+        "recentTrackKeys": [],
+        "artists": [],
+        "positiveArtistKeys": [],
+        "negativeTrackIds": [],
+        "negativeArtistKeys": [],
+        "recentSeedIds": [
+          "s4",
+          "s6",
+          "s7",
+          "s8",
+          "s10",
+          "s11",
+          "s5",
+          "s9",
+          "s12"
+        ],
+        "positiveTrackIds": [],
+        "recentArtistKeys": [],
+        "events": [],
+        "tracks": [],
+        "recentTrackIds": []
+      },
+      "name": "seed-rotation-bounded"
+    },
+    {
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 2000000001000
+        }
+      ],
+      "expected": {
+        "recentTrackKeys": [],
+        "artists": [
+          {
+            "negative": 2,
+            "plays": 0,
+            "positive": 0,
+            "key": "a"
+          }
+        ],
+        "positiveArtistKeys": [],
+        "negativeTrackIds": [],
+        "negativeArtistKeys": [],
+        "recentSeedIds": [],
+        "positiveTrackIds": [],
+        "recentArtistKeys": [],
+        "events": [],
+        "tracks": [
+          "songs1::a|false"
+        ],
+        "recentTrackIds": []
+      },
+      "name": "future-events-rejected"
+    }
+  ],
+  "version": 1,
+  "nowMs": 2000000000000
+}

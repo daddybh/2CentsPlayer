@@ -1,0 +1,5 @@
+[
+  {"input":{"id":"123","source":"netease","sourceId":"","title":"午后旋律","artist":"测试歌手"},"canonicalId":"netease:123","sourceId":"123"},
+  {"input":{"id":"kuwo:456","source":"kuwo","sourceId":"","title":"夜色漫步","artist":"测试歌手"},"canonicalId":"kuwo:456","sourceId":"456"},
+  {"input":{"id":"legacy-id","source":"kuwo","sourceId":"789","title":"回声","artist":"测试歌手"},"canonicalId":"kuwo:789","sourceId":"789"}
+]

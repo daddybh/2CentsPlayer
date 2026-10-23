@@ -11,3 +11,20 @@ Thumbs.db
 build/
 *.apk
 *.aab
+
+# Swift / Xcode
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+*.ipa
+*.dSYM/
+
+# Local toolchain state and secrets
+.kotlin/
+local.properties
+.env
+.env.*
+!.env.example
