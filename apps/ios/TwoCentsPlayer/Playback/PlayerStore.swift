@@ -331,6 +331,7 @@ final class PlayerStore {
         let token = lyricsGeneration
         requestedLyricsId = track.id; lyricsLoading = true; lyricsFailed = false
         lyricLines = []; lyricCredits = []; rawLyrics = ""; lyricsStatus = "正在载入歌词…"
+        updateNowPlaying()
         lyricsTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -339,6 +340,7 @@ final class PlayerStore {
                 self.lyricLines = content.lines; self.lyricCredits = content.credits; self.rawLyrics = content.plainText
                 self.lyricsStatus = content.lines.isEmpty && content.plainText.isEmpty ? "这首歌暂时没有歌词" : ""
                 self.lyricsLoading = false
+                self.updateNowPlaying()
             } catch {
                 guard !Task.isCancelled, self.lyricsGeneration == token, self.current?.id == track.id else { return }
                 self.lyricsLoading = false; self.lyricsFailed = true
@@ -641,7 +643,10 @@ final class PlayerStore {
 
     private func updateNowPlaying() {
         guard let track = current else { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; return }
-        var info: [String: Any] = [MPMediaItemPropertyTitle: track.title, MPMediaItemPropertyArtist: track.artist,
+        // The system media card has no separate timed-lyrics field. Use its
+        // subtitle for the active line while retaining the song title and artwork.
+        let lyric = Lyrics.currentLine(in: lyricLines, at: position).map { lyricLines[$0].text }
+        var info: [String: Any] = [MPMediaItemPropertyTitle: track.title, MPMediaItemPropertyArtist: lyric ?? track.artist,
             MPMediaItemPropertyAlbumTitle: track.album, MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position, MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue]
