@@ -8,6 +8,25 @@ class RadioCandidateScorerTest {
     private val scorer = RadioCandidateScorer()
 
     @Test
+    fun modelRankingCanPromoteAnUnfamiliarArtist() {
+        val result = scorer.score(listOf(
+            candidate("new", "New Artist").copy(sourceRank = 0, retrievalSources = setOf("deepseek-ranked")),
+            candidate("familiar", "Liked Artist").copy(sourceRank = 5, retrievalSources = setOf("deepseek-ranked")),
+        ), request(positiveArtistKeys = setOf("liked artist")))
+        assertEquals("new", result.first().recommendation.track.id)
+    }
+
+    @Test
+    fun oneOrdinarySkipDoesNotPenalizeOtherSongsByArtist() {
+        val candidates = listOf(candidate("new", "Artist"))
+        val baseline = scorer.score(candidates, request()).single().score
+        val contextual = scorer.score(candidates, request().copy(sessionFeedback = listOf(
+            RadioFeedbackEvent("old", "artist", RadioFeedbackType.MILD_NEGATIVE, 1L)
+        ))).single().score
+        assertEquals(baseline, contextual)
+    }
+
+    @Test
     fun score_rewardsMultiSeedAndPositiveArtistAndPenalizesNegativeArtist() {
         val request = request(
             positiveArtistKeys = setOf("liked artist"),

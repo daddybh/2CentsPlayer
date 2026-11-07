@@ -34,6 +34,27 @@ class NeteaseSearchRepositoryTest {
         server.shutdown()
     }
 
+    private fun requestedLevel(request: RecordedRequest): String {
+        val hex = java.net.URLDecoder.decode(request.body.clone().readUtf8().substringAfter("params="), "UTF-8")
+        val cipher = javax.crypto.Cipher.getInstance("AES/ECB/PKCS5Padding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec("e82ckenh8dichen8".toByteArray(), "AES"))
+        val payload = String(cipher.doFinal(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray())).split("-36cd479b6b5-")[1]
+        return org.json.JSONObject(payload).getString("level")
+    }
+
+    @Test
+    fun qualityFallsBackFromLosslessTo320ThenStandard() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setBody(
+                if (requestedLevel(request) == "standard")
+                    """{"data":[{"id":123,"url":"https://example.com/full.mp3","time":180000}]}"""
+                else """{"data":[{"id":123,"url":null}]}""",
+            )
+        }
+        assertEquals("https://example.com/full.mp3", repository.resolvePlayableTracks(listOf(track(id = "123"))).single().audioUrl)
+        assertEquals(listOf("lossless", "exhigh", "standard"), List(3) { requestedLevel(server.takeRequest()) })
+    }
+
     @Test
     fun resolvePlayableTracks_prefersOfficialEapiPlaybackUrlBeforeThirdPartyFallback() {
         server.dispatcher = object : Dispatcher() {
@@ -74,6 +95,8 @@ class NeteaseSearchRepositoryTest {
         assertEquals(187000L, resolvedTrack.durationMs)
 
         val officialRequest = server.takeRequest()
+        assertEquals("lossless", requestedLevel(officialRequest))
+        assertEquals(1, server.requestCount)
         assertEquals("POST", officialRequest.method)
         assertEquals("/eapi/song/enhance/player/url/v1", officialRequest.requestUrl?.encodedPath)
         assertTrue(officialRequest.body.readUtf8().contains("params="))
@@ -122,6 +145,7 @@ class NeteaseSearchRepositoryTest {
         assertEquals(192500L, resolvedTrack.durationMs)
 
         val officialRequest = server.takeRequest()
+        repeat(2) { assertEquals("/eapi/song/enhance/player/url/v1", server.takeRequest().requestUrl?.encodedPath) }
         val fallbackRequest = server.takeRequest()
         assertEquals("/eapi/song/enhance/player/url/v1", officialRequest.requestUrl?.encodedPath)
         assertEquals("/163music_play", fallbackRequest.requestUrl?.encodedPath)

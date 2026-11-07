@@ -30,7 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -111,6 +112,7 @@ internal fun NowPlayingOverlay(
     onToggleRadio: () -> Unit,
     onOpenLyrics: () -> Unit,
     onDislikeRecommendation: () -> Unit,
+    onOpenArtist: (String) -> Unit,
 ) {
     val motionEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
     AnimatedVisibility(
@@ -152,6 +154,7 @@ internal fun NowPlayingOverlay(
                 onToggleRadio = onToggleRadio,
                 onOpenLyrics = onOpenLyrics,
                 onDislikeRecommendation = onDislikeRecommendation,
+                onOpenArtist = onOpenArtist,
             )
         }
     }
@@ -177,6 +180,7 @@ private fun NowPlayingScreen(
     onToggleRadio: () -> Unit,
     onOpenLyrics: () -> Unit,
     onDislikeRecommendation: () -> Unit,
+    onOpenArtist: (String) -> Unit,
 ) {
     BackHandler(enabled = backHandlerEnabled, onBack = onClose)
 
@@ -222,16 +226,16 @@ private fun NowPlayingScreen(
                 ),
         )
 
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            item(key = "now-playing-top-bar") {
+            run {
                 Row(
                     modifier = Modifier
                         .widthIn(max = 680.dp)
@@ -268,44 +272,52 @@ private fun NowPlayingScreen(
                 }
             }
 
-            item(key = "now-playing-artwork") {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                val artworkSize = minOf(maxWidth, maxHeight, 360.dp)
                 Artwork(
                     coverUrl = track.coverUrl,
                     contentDescription = "${track.title} 封面",
-                    modifier = Modifier
-                        .widthIn(max = 420.dp)
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .shadow(32.dp, RoundedCornerShape(34.dp)),
-                    cornerRadius = 34.dp,
+                    modifier = Modifier.size(artworkSize)
+                        .shadow(16.dp, RoundedCornerShape(24.dp)),
+                    cornerRadius = 24.dp,
                 )
             }
 
-            item(key = "now-playing-title") {
+            run {
                 Column(
                     modifier = Modifier
                         .widthIn(max = 620.dp)
                         .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         text = track.title,
                         modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineSmall,
                         color = TextPrimary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = TextSecondary,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    LazyRow(horizontalArrangement = Arrangement.Center) {
+                        track.artist.split(",", "，", " / ").map { it.trim() }
+                            .filter { it.isNotEmpty() }.forEach { artistName ->
+                                item {
+                                    Text(
+                                        text = artistName,
+                                        modifier = Modifier.clickable(role = Role.Button) { onOpenArtist(artistName) }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = AccentMint,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                    }
                     if (track.album.isNotBlank()) {
                         Text(
                             text = track.album,
@@ -319,22 +331,25 @@ private fun NowPlayingScreen(
                 }
             }
 
-            if (isRadioActive && !recommendationReason.isNullOrBlank()) {
-                item(key = "now-playing-reason") {
-                    RecommendationNote(
-                        reason = recommendationReason,
-                        onDislike = onDislikeRecommendation,
-                        modifier = Modifier.widthIn(max = 620.dp),
-                    )
-                }
+            run {
+                Text(
+                    text = playbackState.audioQuality?.summary
+                        ?: if (playbackState.isPreparing) "正在识别音质…" else "音质信息暂不可用",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "实际音质：${playbackState.audioQuality?.summary ?: "暂未识别"}" },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (playbackState.audioQuality != null) AccentMint else TextTertiary,
+                    textAlign = TextAlign.Center,
+                )
             }
 
-            item(key = "now-playing-controls") {
+            run {
                 Column(
                     modifier = Modifier
                         .widthIn(max = 620.dp)
                         .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Slider(
                         value = shownProgress,
@@ -385,7 +400,7 @@ private fun NowPlayingScreen(
                             onClick = onSkipPrevious,
                         )
                         Surface(
-                            modifier = Modifier.size(76.dp),
+                            modifier = Modifier.size(64.dp),
                             shape = CircleShape,
                             color = AccentMint,
                             shadowElevation = 16.dp,
@@ -425,7 +440,7 @@ private fun NowPlayingScreen(
                 }
             }
 
-            item(key = "now-playing-actions") {
+            run {
                 NowPlayingActions(
                     isRadioActive = isRadioActive,
                     isRadioLoading = isRadioLoading,
@@ -437,9 +452,11 @@ private fun NowPlayingScreen(
             }
 
             playbackState.statusMessage?.let { message ->
-                item(key = "now-playing-status") {
+                run {
                     Text(
                         text = message,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .widthIn(max = 620.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite },
@@ -450,9 +467,6 @@ private fun NowPlayingScreen(
                 }
             }
 
-            item(key = "now-playing-bottom-space") {
-                Spacer(modifier = Modifier.height(8.dp))
-            }
         }
     }
 }
@@ -466,7 +480,7 @@ private fun NowPlayingActions(
     onToggleRadio: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val stacked = LocalDensity.current.fontScale >= 1.5f
+    val stacked = false
     val radioLabel = when {
         isRadioLoading -> "正在准备"
         isRadioActive -> "结束电台"
@@ -623,7 +637,7 @@ private fun PlayerActionCard(
     enabled: Boolean = true,
 ) {
     Surface(
-        modifier = modifier.heightIn(min = 88.dp),
+        modifier = modifier.height(64.dp),
         shape = RoundedCornerShape(20.dp),
         color = Color.White.copy(alpha = if (enabled) 0.06f else 0.035f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
@@ -636,7 +650,7 @@ private fun PlayerActionCard(
                     role = Role.Button,
                     onClick = onClick,
                 )
-                .padding(14.dp),
+                .padding(10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

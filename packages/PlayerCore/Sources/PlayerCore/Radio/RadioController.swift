@@ -118,6 +118,11 @@ public final class RadioController {
         completedTrackId = track.id
         if active { session?.playedTrackIds.insert(track.id) }
     }
+    public func explicitReplay(_ track: Track) {
+        guard history.exposures.contains(where: { $0.trackId == track.id }) || history.tasteProfile.tracks.contains(where: { $0.key == track.radioStableKey }) else { return }
+        history.record(RadioFeedbackEvent(track: track, type: .replayPositive, now: clock()), inRadio: active, now: clock())
+    }
+
     public func replay(_ track: Track, targetMs: Int, previousMs: Int) {
         guard active, completedTrackId == track.id, targetMs <= 5_000, targetMs < previousMs else { return }
         history.record(RadioFeedbackEvent(track: track, type: .replayPositive, now: clock()), inRadio: true, now: clock())

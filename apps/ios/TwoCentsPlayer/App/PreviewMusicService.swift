@@ -11,6 +11,12 @@ struct PreviewMusicService: MusicServing {
     func search(_ keyword: String, offsets: [TrackSource: Int], sources: Set<TrackSource>) async throws -> SearchPage {
         SearchPage(tracks: Self.tracks, nextOffsets: [:], hasMore: [])
     }
+    func searchArtists(_ keyword: String) async throws -> [MusicArtist] { try await popularArtists() }
+    func popularArtists() async throws -> [MusicArtist] {
+        [MusicArtist(id: "9", name: "2Cents Studio", coverUrl: "", rank: 1),
+         MusicArtist(id: "2", name: "Listening Room", coverUrl: "", rank: 2)]
+    }
+    func artistTracks(id: String) async throws -> [Track] { Self.tracks }
     func charts() async throws -> [MusicChart] {
         [MusicChart(id: "test-chart", name: "听音室热歌榜", coverUrl: "", description: "离线测试榜单", updateFrequency: "每日更新", trackCount: 2, category: .official)]
     }

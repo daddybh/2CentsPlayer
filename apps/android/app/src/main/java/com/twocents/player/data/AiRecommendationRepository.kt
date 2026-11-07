@@ -6,6 +6,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,6 +31,9 @@ class AiRecommendationRepository(
      * 网易热门歌曲池：与用户口味画像一起提供给 DeepSeek 做相似度挑选。
      * 默认空实现，生产环境由 NeteaseHotSongsRepository 注入。
      */
+    private val requestAudit: (JSONObject) -> Unit = {},
+    private val enableAdjacentDiscovery: Boolean = false,
+    private val artistTracksProvider: suspend (String) -> List<Track> = { emptyList() },
     private val hotSongsProvider: suspend (Int) -> List<Track> = { emptyList() },
 ) : RadioCandidateSource {
     fun requestRecommendations(
@@ -118,8 +124,26 @@ class AiRecommendationRepository(
             val blockedTrackIds = request.negativeTrackIds + request.avoidTrackIds
             val eligibleSearch = searchPool.eligibleCandidates(blockedTrackIds, request.avoidTrackKeys)
             val eligibleHot = hotPool.eligibleCandidates(blockedTrackIds, request.avoidTrackKeys)
-            val combinedCandidates = eligibleSearch + eligibleHot
-            val combinedTrackByCandidateId = searchPool.trackByCandidateId + hotPool.trackByCandidateId
+            val combinedTrackByCandidateId = (searchPool.trackByCandidateId + hotPool.trackByCandidateId).toMutableMap()
+            val initial = eligibleSearch + eligibleHot
+            fun diversify(pool: List<SearchToolCandidate>): List<SearchToolCandidate> {
+                val unique = pool.distinctBy { radioStableTrackKey(it.title, it.artist) }
+                val groups = unique.groupBy { it.artist.split(',', '/', '&').first().trim().lowercase() }
+                    .values.map { it.take(8) }
+                return (0 until 8).flatMap { index -> groups.mapNotNull { it.getOrNull(index) } }.take(150)
+            }
+            var combinedCandidates = diversify(initial)
+            if (combinedCandidates.size < 100) {
+                val extraTracks = runCatching { hotSongsProvider(200) }.getOrDefault(emptyList())
+                val extra = extraTracks.mapIndexed { index, track ->
+                    val id = "fill_$index"
+                    combinedTrackByCandidateId[id] = track
+                    SearchToolCandidate(id, track.id, track.title, track.artist, track.album, "netease-hot", track.durationMs)
+                }
+                val eligible = CandidatePool(extra, combinedTrackByCandidateId)
+                    .eligibleCandidates(blockedTrackIds, request.avoidTrackKeys)
+                combinedCandidates = diversify(initial + eligible)
+            }
             val eligibleCandidateIds = combinedCandidates.mapTo(hashSetOf()) { it.candidateId }
 
             if (combinedCandidates.isEmpty()) {
@@ -141,19 +165,37 @@ class AiRecommendationRepository(
                     ),
             )
 
-            parseToolSelectedTracks(selectionContent)
-                .mapNotNull { selected ->
-                    if (selected.candidateId !in eligibleCandidateIds) return@mapNotNull null
-                    val track = combinedTrackByCandidateId[selected.candidateId] ?: return@mapNotNull null
-                    AiSuggestedTrack(
-                        title = track.title,
-                        artist = track.artist,
-                        reason = selected.reason,
-                        bucket = selected.bucket,
-                        resolvedTrack = track,
-                    )
+            val payload = extractJsonObject(selectionContent)?.let(::JSONObject)
+                ?: throw IOException("AI 返回的推荐内容不是合法 JSON")
+            val items = payload.optJSONArray("recommendations") ?: throw IOException("AI 返回缺少 recommendations")
+            var discoveryCount = 0
+            val slots = Semaphore(4)
+            (0 until minOf(items.length(), request.rawCandidateLimit)).mapNotNull { index ->
+                val item = items.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optString("candidateId")
+                if (id.isBlank() && (!enableAdjacentDiscovery || ++discoveryCount > 4)) return@mapNotNull null
+                item
+            }.map { item -> async(Dispatchers.IO) { slots.withPermit {
+                val id = item.optString("candidateId")
+                val single = JSONObject().put("recommendations", JSONArray().put(item)).toString()
+                val suggestion = if (id.isNotBlank()) {
+                    if (id !in eligibleCandidateIds) return@withPermit null
+                    val selected = parseToolSelectedTracks(single).firstOrNull() ?: return@withPermit null
+                    val track = combinedTrackByCandidateId[id] ?: return@withPermit null
+                    AiSuggestedTrack(track.title, track.artist, selected.reason, selected.bucket, track)
+                } else {
+                    val proposed = parseRecommendations(single).firstOrNull() ?: return@withPermit null
+                    val result = runCatching { searchTool.search("${proposed.title} ${proposed.artist}", 3) }.getOrNull()
+                        ?: return@withPermit null
+                    val track = result.trackByCandidateId.values.firstOrNull {
+                        it.title.equals(proposed.title, true) && it.artist.contains(proposed.artist, true)
+                    } ?: return@withPermit null
+                    if (track.id in blockedTrackIds || track.radioStableTrackKey() in request.avoidTrackKeys) return@withPermit null
+                    proposed.copy(resolvedTrack = track)
                 }
-                .take(request.rawCandidateLimit)
+                suggestion.copy(retrievalSources = setOf("deepseek-ranked"))
+            } } }.awaitAll().filterNotNull().distinctBy { radioStableTrackKey(it.title, it.artist) }
+
         }
     }
 
@@ -188,10 +230,24 @@ class AiRecommendationRepository(
         val seenTrackKeys = mutableSetOf<String>()
         var candidateIndex = 0
 
-        queries.forEach { query ->
-            val result = runCatching {
-                searchTool.search(query = query, limit = LOCAL_SEARCH_LIMIT)
-            }.getOrElse { SearchToolResult(emptyList(), emptyMap()) }
+        val fetched = coroutineScope {
+            val slots = Semaphore(4)
+            queries.map { query -> async(Dispatchers.IO) { slots.withPermit {
+                val result = runCatching { searchTool.search(query, LOCAL_SEARCH_LIMIT) }
+                    .getOrElse { SearchToolResult(emptyList(), emptyMap()) }
+                val tracks = runCatching { artistTracksProvider(query) }.getOrDefault(emptyList()).take(16)
+                result to tracks
+            } } }.awaitAll()
+        }
+        fetched.forEach { (result, artistTracks) ->
+            artistTracks.forEach { track ->
+                val key = track.radioStableTrackKey().ifBlank { track.id }
+                if (seenTrackKeys.add(key)) {
+                    val id = "cand_${++candidateIndex}"
+                    candidates += SearchToolCandidate(id, track.id, track.title, track.artist, track.album, "artist-hot", track.durationMs)
+                    trackByCandidateId[id] = track
+                }
+            }
             result.candidates.forEach candidateLoop@ { candidate ->
                 val track = result.trackByCandidateId[candidate.candidateId] ?: return@candidateLoop
                 val key = track.radioStableTrackKey().ifBlank { track.id }
@@ -220,10 +276,14 @@ class AiRecommendationRepository(
         val seedArtists = request.favoriteSeeds.asSequence()
             .map { seed -> seed.artist.split(',', '、', '/', '&').firstOrNull().orEmpty().trim() }
             .filter { it.isNotBlank() }
-        return (likedArtists + seedArtists)
-            .distinct()
-            .take(MAX_LOCAL_SEARCH_QUERIES)
-            .toList()
+        val recentArtists = request.sessionFeedback.asReversed().filter { it.type in setOf(
+            RadioFeedbackType.POSITIVE, RadioFeedbackType.STRONG_POSITIVE, RadioFeedbackType.REPLAY_POSITIVE) }
+            .map { it.artist }.filter { it.isNotBlank() }
+        val pool = likedArtists.take(12).toList()
+        val offset = request.avoidTrackIds.size % pool.size.coerceAtLeast(1)
+        val rotated = pool.drop(offset) + pool.take(offset)
+        return (recentArtists.take(1) + seedArtists.toList().take(2) + rotated)
+            .distinct().take(MAX_LOCAL_SEARCH_QUERIES)
     }
 
     private suspend fun loadHotCandidatePool(): CandidatePool {
@@ -300,14 +360,14 @@ class AiRecommendationRepository(
     }
 
     private fun buildRadioSystemPrompt(request: RadioRecommendationRequest): String = """
-        你是一个探索电台候选生成助手。
-        请返回候选歌曲并按桶位分配，目标为 safe=${request.waveTargets.safeCount} adjacent=${request.waveTargets.adjacentCount} surprise=${request.waveTargets.surpriseCount}。
+        你是一个探索电台候选生成助手。优先提出与种子相邻风格的不同歌手歌曲，不要只复述热门榜或同一歌手。
+        请返回 ${request.rawCandidateLimit} 首候选歌曲。桶位比例参考 safe=${request.waveTargets.safeCount} adjacent=${request.waveTargets.adjacentCount} surprise=${request.waveTargets.surpriseCount}。
         必须只返回 JSON 对象，不要 Markdown，不要解释，不要代码块。
         JSON 格式必须为：
         {"recommendations":[{"title":"歌曲名","artist":"歌手名","reason":"一句中文推荐理由","bucket":"safe|adjacent|surprise"}]}
         规则：
-        1. 如果用户消息包含【长期口味画像】，必须优先参考其中的长期偏好。
-        2. 结合用户提供的种子和正负反馈进行推荐。
+        1. 如果用户消息包含【长期口味画像】，仅在本次反馈不足时参考长期偏好。
+        2. 优先级：明确不喜欢及排除名单 > 本次有效收听反馈 > 长期偏好 > 探索多样性。
         3. 避开用户指定的 track ids 与 artist keys。
         4. reason 必须是简短中文，一句即可。
     """.trimIndent()
@@ -321,6 +381,10 @@ class AiRecommendationRepository(
             ${favoriteSeedLines.ifBlank { "none" }}
 
             ${tasteProfileLines.ifBlank { "【长期口味画像】（暂无，样本不足）" }}
+
+            【本次收听反馈，优先于长期偏好】
+            ${request.sessionFeedback.joinToString("\n") { "${it.type}: ${it.title} - ${it.artist}" }.ifBlank { "暂无，请以种子为准" }}
+            MILD_NEGATIVE 只是普通切歌，不代表不喜欢歌手。
 
             Positive track ids:
             ${request.positiveTrackIds.joinToString(", ").ifBlank { "none" }}
@@ -341,12 +405,13 @@ class AiRecommendationRepository(
 
     private fun buildRadioSelectionSystemPrompt(request: RadioRecommendationRequest): String = """
         你是一个探索电台候选选择助手。
-        现在你只能从候选集中选择结果，不能编造新歌，不能调用第二次工具。
-        目标桶位为 safe=${request.waveTargets.safeCount} adjacent=${request.waveTargets.adjacentCount} surprise=${request.waveTargets.surpriseCount}。
-        候选集包含网易热门榜单歌曲（来源标注 netease-hot）与搜索候选，请从中挑选与用户长期口味最相似的歌曲。
-        挑选时优先满足用户消息中【长期口味画像】的长期偏好，同时遵守负向信号。
+        优先从真实候选集中选择。${if (enableAdjacentDiscovery) "允许额外推荐最多 4 首候选池外的真实相邻歌曲，必须提供准确歌名和歌手，应用会搜索验证；不确定则不要推荐。" else "只能从候选集选择。"}不能编造歌曲。
+        请按相关性从高到低返回最多 ${request.rawCandidateLimit} 首备选（候选不足则全部返回，不要凑数）。桶位比例参考 safe=${request.waveTargets.safeCount} adjacent=${request.waveTargets.adjacentCount} surprise=${request.waveTargets.surpriseCount}。
+        候选集包含网易热门榜单歌曲（来源标注 netease-hot）与搜索候选，请从中挑选适合用户本次收听的歌曲。
+        优先级：明确不喜欢及排除名单 > 本次有效收听反馈 > 长期偏好 > 探索多样性。
         只返回 JSON：
         {"recommendations":[{"candidateId":"cand_1","reason":"一句中文理由","bucket":"safe|adjacent|surprise"}]}
+        ${if (enableAdjacentDiscovery) "池外歌曲用 title 和 artist 替代 candidateId，保留 reason 和 bucket。池内外歌曲混合按适合本次收听程度排序，总数不超过上述上限。" else ""}
         不要 Markdown，不要解释，不要代码块。
     """.trimIndent()
 
@@ -386,10 +451,15 @@ class AiRecommendationRepository(
             Negative artist keys (降低优先级，不代表禁止):
             ${request.negativeArtistKeys.joinToString(", ").ifBlank { "none" }}
 
+            【本次收听反馈，优先于长期偏好】
+            ${request.sessionFeedback.joinToString("\n") { "${it.type}: ${it.title} - ${it.artist}" }.ifBlank { "暂无，请以种子为准" }}
+            普通切歌仅是歌曲级弱负向，不要由一次切歌推断不喜欢歌手。
+            结果按适合本次收听的程度从高到低排序，陌生歌手不应仅因陌生而降级。
+
             Current exploration state: ${request.boundaryState}
             safe 表示贴近种子，adjacent 表示相邻风格，surprise 表示有依据的新方向。
 
-            下面是本地搜索与网易热榜返回的真实候选，请只从中挑选：
+            下面是本地搜索与网易热榜返回的真实候选，请优先从中挑选；池外补充遵守 system 的数量限制：
             $candidateLines
             
             Avoid track ids:
@@ -587,6 +657,11 @@ class AiRecommendationRepository(
             requestBody.put("thinking", JSONObject().put("type", "disabled"))
         }
 
+        val auditId = java.util.UUID.randomUUID().toString()
+        fun audit(entry: JSONObject) {
+            runCatching { requestAudit(entry.put("requestId", auditId).put("timestampMs", System.currentTimeMillis())) }
+        }
+        audit(JSONObject().put("phase", "request").put("body", requestBody))
         val networkRequest = Request.Builder()
             .url(settings.chatCompletionsUrl())
             .addHeader("Authorization", "Bearer ${settings.accessKey.trim()}")
@@ -598,8 +673,11 @@ class AiRecommendationRepository(
             )
             .build()
 
+        try {
         client.newCall(networkRequest).execute().use { response ->
             val body = response.body?.string().orEmpty()
+            audit(JSONObject().put("phase", "response").put("httpStatus", response.code)
+                .put("body", body.replace(settings.accessKey, "[REDACTED]")))
             if (!response.isSuccessful) {
                 throw IOException(extractErrorMessage(body, response.code))
             }
@@ -611,6 +689,10 @@ class AiRecommendationRepository(
                 throw IOException("AI 接口返回的内容不是合法 JSON。")
             }
             return root
+        }
+        } catch (error: Exception) {
+            audit(JSONObject().put("phase", "error").put("errorType", error.javaClass.simpleName))
+            throw error
         }
     }
 
@@ -638,9 +720,9 @@ class AiRecommendationRepository(
 
     private companion object {
         const val JSON_MEDIA_TYPE = "application/json"
-        const val HOT_POOL_LIMIT = 60
-        const val LOCAL_SEARCH_LIMIT = 8
-        const val MAX_LOCAL_SEARCH_QUERIES = 2
+        const val HOT_POOL_LIMIT = 40
+        const val LOCAL_SEARCH_LIMIT = 16
+        const val MAX_LOCAL_SEARCH_QUERIES = 8
         const val MAX_PROMPT_FAVORITES = 30
         const val MAX_PROMPT_SKIPPED_TRACKS = 20
         const val MAX_PROMPT_AVOID_TRACKS = 40

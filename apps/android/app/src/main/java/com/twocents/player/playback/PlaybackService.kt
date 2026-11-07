@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -32,6 +33,17 @@ class PlaybackService : MediaSessionService() {
                 setHandleAudioBecomingNoisy(true)
                 setWakeMode(C.WAKE_MODE_NETWORK)
                 repeatMode = Player.REPEAT_MODE_ALL
+                addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        Log.d("PlaybackTiming", "state=$playbackState track=${currentMediaItem?.mediaId} position=$currentPosition buffered=$bufferedPosition playWhenReady=$playWhenReady")
+                    }
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        Log.d("PlaybackTiming", "playing=$isPlaying track=${currentMediaItem?.mediaId} position=$currentPosition")
+                    }
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        Log.d("PlaybackTiming", "intent=$playWhenReady reason=$reason track=${currentMediaItem?.mediaId}")
+                    }
+                })
             }
 
         mediaSession = MediaSession.Builder(this, player)

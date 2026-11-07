@@ -1,10 +1,16 @@
 package com.twocents.player.ui
 
 import com.twocents.player.data.MusicChart
+import com.twocents.player.data.MusicArtist
 import com.twocents.player.data.MusicChartCategory
 import com.twocents.player.data.Track
 
 data class ChartsUiState(
+    val showArtists: Boolean = false,
+    val artists: List<MusicArtist> = emptyList(),
+    val isLoadingArtists: Boolean = false,
+    val artistsError: String? = null,
+    val selectedArtist: MusicArtist? = null,
     val isVisible: Boolean = false,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,

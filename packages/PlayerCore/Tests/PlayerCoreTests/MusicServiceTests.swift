@@ -1,4 +1,5 @@
 import XCTest
+import CommonCrypto
 @testable import PlayerCore
 
 actor StubTransport: HTTPTransport {
@@ -11,6 +12,106 @@ actor StubTransport: HTTPTransport {
 final class MusicServiceTests: XCTestCase {
     private static let netease = #"{"code":200,"result":{"songs":[{"id":123,"name":"Song","ar":[{"name":"Artist"}],"al":{"name":"Album","picUrl":"http://example.com/a.jpg"},"dt":240000}]}}"#
     private static let kuwo = #"{"abslist":[{"MUSICRID":"MUSIC_456","SONGNAME":"Song","ARTIST":"Artist","DURATION":"240"},{"MUSICRID":"MUSIC_789","SONGNAME":"Another","ARTIST":"Other","DURATION":"120"}]}"#
+
+    private static func requestedLevel(_ request: URLRequest) throws -> String {
+        let form = String(decoding: request.httpBody!, as: UTF8.self)
+        let hex = String(form.dropFirst("params=".count))
+        let bytes = Array(hex.utf8)
+        let encrypted = Data(stride(from: 0, to: bytes.count, by: 2).map { UInt8(String(decoding: bytes[$0..<$0 + 2], as: UTF8.self), radix: 16)! })
+        let key = Data("e82ckenh8dichen8".utf8)
+        var output = Data(count: encrypted.count + 16), written = 0
+        let capacity = output.count
+        let status = output.withUnsafeMutableBytes { out in
+            encrypted.withUnsafeBytes { input in
+                key.withUnsafeBytes { key in
+                    CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionECBMode | kCCOptionPKCS7Padding), key.baseAddress, key.count,
+                            nil, input.baseAddress, encrypted.count, out.baseAddress, capacity, &written)
+                }
+            }
+        }
+        XCTAssertEqual(status, CCCryptorStatus(kCCSuccess))
+        let payload = String(decoding: output.prefix(written), as: UTF8.self).components(separatedBy: "-36cd479b6b5-")[1]
+        return (try JSONSerialization.jsonObject(with: Data(payload.utf8)) as! [String: Any])["level"] as! String
+    }
+
+    func testHighQualityFirstAndFallbackToStandardWhenUnavailable() async throws {
+        let transport = StubTransport { request in
+            let level = try Self.requestedLevel(request)
+            if level != "standard" { return Data(#"{"code":200,"data":[{"url":null}]}"#.utf8) }
+            return Data(#"{"code":200,"data":[{"url":"https://example.com/full.mp3","time":180000}]}"#.utf8)
+        }
+        let result = try await MusicService(transport: transport).resolveSource(Track(sourceId: "123", title: "Song", artist: "Artist", durationMs: 180_000))
+        XCTAssertEqual(result.audioUrl, "https://example.com/full.mp3")
+        let requests = await transport.requests
+        XCTAssertEqual(try requests.map(Self.requestedLevel), ["lossless", "exhigh", "standard"])
+    }
+
+    func testCompleteProviderDowngradeDoesNotTriggerExtraRequests() async throws {
+        let transport = StubTransport { request in
+            XCTAssertEqual(try Self.requestedLevel(request), "lossless")
+            return Data(#"{"code":200,"data":[{"url":"https://example.com/high.mp3","level":"exhigh","time":180000}]}"#.utf8)
+        }
+        _ = try await MusicService(transport: transport).resolveSource(Track(sourceId: "123", title: "Song", artist: "Artist", durationMs: 180_000))
+        let count = await transport.requests.count
+        XCTAssertEqual(count, 1)
+    }
+
+    func testQueryPreservesLiteralPlusInEncryptedKuwoParameters() throws {
+        let request = try Requests.make("http://mobi.kuwo.cn/mobi.s", query: ["q": "a+b/c==", "f": "kuwo"])
+        XCTAssertTrue(request.url!.absoluteString.contains("a%2Bb"))
+        XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "q" }?.value, "a+b/c==")
+    }
+
+    func testKuwoFallsBackFromLosslessTo320ThenStandard() async throws {
+        let prefix = "user=0&corp=kuwo&source=kwplayer_ar_5.1.0.0_B_jiakong_vh.apk&p2p=1&type=convert_url2&sig=0&"
+        let formats = ["format=flac&br=2000kflac", "format=mp3&br=320kmp3", "format=mp3"]
+        let queries = formats.map { KuwoCrypto.encryptQuery(prefix + $0 + "&rid=456") }
+        let transport = StubTransport { request in
+            let q = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "q" }!.value!
+            return Data((q == queries.last ? "url=http://example.com/full.mp3\r\n" : "result=unavailable").utf8)
+        }
+        let result = try await MusicService(transport: transport).resolveSource(Track(source: .kuwo, sourceId: "456", title: "Song", artist: "Artist"))
+        XCTAssertEqual(result.audioUrl, "http://example.com/full.mp3")
+        let requests = await transport.requests
+        XCTAssertEqual(requests.map { URLComponents(url: $0.url!, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "q" }!.value! }, queries)
+    }
+
+    func testQualityFallbackDoesNotSwallowCancellation() async {
+        let transport = StubTransport { _ in throw CancellationError() }
+        do { _ = try await MusicService(transport: transport).resolveSource(Track(sourceId: "123", title: "Song", artist: "Artist")); XCTFail("Must cancel") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        let count = await transport.requests.count
+        XCTAssertEqual(count, 1)
+    }
+
+    func testPopularArtistsPreserveProviderRankAndFilterInvalidDuplicates() async throws {
+        let transport = StubTransport { request in
+            XCTAssertEqual(request.url?.path, "/api/artist/top")
+            return Data(#"{"code":200,"artists":[{"id":9,"name":" First ","musicSize":1,"img1v1Url":"http://example.com/9.jpg"},{"id":2,"name":"Second","musicSize":999},{"id":0,"name":"Invalid"},{"id":9,"name":"Duplicate"},{"id":7,"name":"Third","picUrl":"http://example.com/7.jpg"}]}"#.utf8)
+        }
+        let artists = try await MusicService(transport: transport).popularArtists()
+        XCTAssertEqual(artists.map(\.id), ["9", "2", "7"])
+        XCTAssertEqual(artists.map(\.rank), [1, 2, 5])
+        XCTAssertEqual(artists.first?.name, "First")
+        XCTAssertEqual(artists.last?.coverUrl, "https://example.com/7.jpg")
+    }
+
+    func testArtistTracksParseLegacySongFields() async throws {
+        let service = MusicService(transport: StubTransport { request in
+            XCTAssertEqual(request.url?.path, "/api/artist/9")
+            return Data(#"{"code":200,"hotSongs":[{"id":7,"name":"Song","artists":[{"name":"Artist"}],"album":{"name":"Album"},"duration":180000}]}"#.utf8)
+        })
+        let tracks = try await service.artistTracks(id: "9")
+        XCTAssertEqual(tracks.first?.artist, "Artist")
+        XCTAssertEqual(tracks.first?.durationMs, 180_000)
+    }
+
+    func testMalformedArtistResponseThrows() async {
+        let service = MusicService(transport: StubTransport { _ in Data(#"{"code":200}"#.utf8) })
+        do { _ = try await service.popularArtists(); XCTFail("Missing artists must fail") } catch {}
+        do { _ = try await service.artistTracks(id: "9"); XCTFail("Missing songs must fail") } catch {}
+        do { _ = try await service.artistTracks(id: "../9"); XCTFail("Invalid ID must fail") } catch {}
+    }
 
     func testSearchMergesSourcesAndKeepsCanonicalIdentity() async throws {
         let transport = StubTransport { request in Data((request.url!.host == "music.163.com" ? Self.netease : Self.kuwo).utf8) }
@@ -59,7 +160,7 @@ final class MusicServiceTests: XCTestCase {
         XCTAssertEqual(resolved.id, track.id)
         XCTAssertEqual(resolved.audioUrl, "http://example.com/full.mp3")
         let requests = await transport.requests
-        XCTAssertEqual(requests.map { $0.url!.host! }, ["interface3.music.163.com", "www.cunyuapi.top", "api-v2.cenguigui.cn", "www.kuwo.cn", "mobi.kuwo.cn"])
+        XCTAssertEqual(requests.map { $0.url!.host! }, Array(repeating: "interface3.music.163.com", count: 3) + Array(repeating: "www.cunyuapi.top", count: 3) + Array(repeating: "api-v2.cenguigui.cn", count: 3) + ["www.kuwo.cn", "mobi.kuwo.cn"])
     }
 
     func testUnavailableSongDoesNotPlayUnrelatedFallback() async throws {
@@ -72,7 +173,7 @@ final class MusicServiceTests: XCTestCase {
             XCTFail("Must reject unrelated recordings")
         } catch {}
         let count = await transport.requests.count
-        XCTAssertEqual(count, 4)
+        XCTAssertEqual(count, 10)
     }
 
     func testChartsClassifyAndParseLegacySimilarSongFields() async throws {
@@ -117,7 +218,7 @@ final class MusicServiceTests: XCTestCase {
         XCTAssertEqual(result.id, track.id); XCTAssertEqual(result.audioUrl, "https://example.com/full.mp3")
         XCTAssertEqual(result.durationMs, 240_000)
         let requests = await transport.requests
-        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests.count, 7)
     }
 
     func testLyricsFallbackWorksWhenPreferredSourceIsEmptyOrFails() async throws {

@@ -5,6 +5,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -27,6 +28,56 @@ class AiRecommendationRepositoryTest {
     @After
     fun tearDown() {
         server.shutdown()
+    }
+
+    @Test
+    fun candidatePoolFillsShortageAndCapsAt150() {
+        val limits = mutableListOf<Int>()
+        val repository = AiRecommendationRepository(client = OkHttpClient(), searchTool = noOpSearchTool(),
+            hotSongsProvider = { limit ->
+                limits += limit
+                (1..limit).map { i -> Track(id = "netease:$i", source = TrackSource.NETEASE,
+                    sourceId = "$i", title = "Song $i", artist = "Artist $i", album = "", durationMs = 180000) }
+            })
+        server.enqueue(chatResponse("""{"recommendations":[]}"""))
+        runBlocking { repository.requestRadioCandidates(settings(), requestWithSeeds()) }
+        val body = org.json.JSONObject(server.takeRequest().body.readUtf8())
+        val prompt = body.getJSONArray("messages").getJSONObject(1).getString("content")
+        assertEquals(listOf(40, 200), limits)
+        assertEquals(150, Regex("Track ID:").findAll(prompt).count())
+    }
+
+    @Test
+    fun auditContainsExactMessagesWithoutCredentials() {
+        val entries = mutableListOf<org.json.JSONObject>()
+        val repository = AiRecommendationRepository(client = OkHttpClient(), searchTool = noOpSearchTool(),
+            requestAudit = { entries += org.json.JSONObject(it.toString()) })
+        server.enqueue(chatResponse("""{"recommendations":[]}"""))
+        runBlocking { repository.requestRadioCandidates(settings(), requestWithSeeds()) }
+        val sent = org.json.JSONObject(server.takeRequest().body.readUtf8())
+        val logged = entries.first { it.getString("phase") == "request" }
+        assertTrue(sent.similar(logged.getJSONObject("body")))
+        assertEquals(logged.getString("requestId"), entries.last().getString("requestId"))
+        assertEquals("response", entries.last().getString("phase"))
+        assertFalse(entries.toString().contains(settings().accessKey))
+    }
+
+    @Test
+    fun singleCallResolvesAdjacentSongWithoutSecondModelRequest() {
+        server.enqueue(chatResponse("""{"recommendations":[{"title":"Adjacent Song","artist":"New Artist","bucket":"adjacent"}]}"""))
+        val hot = Track(id = "netease:1", source = TrackSource.NETEASE, sourceId = "1",
+            title = "Hot Song", artist = "Hot Artist", album = "Album", durationMs = 180000L)
+        val adjacent = hot.copy(id = "netease:2", sourceId = "2", title = "Adjacent Song", artist = "New Artist")
+        val repository = AiRecommendationRepository(client = OkHttpClient(), enableAdjacentDiscovery = true,
+            hotSongsProvider = { listOf(hot) }, searchTool = AiSearchTool { query, _ ->
+                MusicSearchPage(tracks = if (query == "Adjacent Song New Artist") listOf(adjacent) else emptyList(),
+                    nextNeteaseOffset = 0, nextKuwoOffset = 0, canLoadMoreNetease = false, canLoadMoreKuwo = false)
+            })
+        val result = runBlocking { repository.requestRadioCandidates(settings(), requestWithSeeds()) }
+        assertEquals(1, server.requestCount)
+        assertEquals("netease:2", result.single().resolvedTrack?.id)
+        assertTrue("deepseek-ranked" in result.single().retrievalSources)
+        assertTrue(server.takeRequest().body.readUtf8().contains("最多 4 首"))
     }
 
     @Test
@@ -90,7 +141,7 @@ class AiRecommendationRepositoryTest {
             ),
         )
 
-        val searchedQueries = mutableListOf<String>()
+        val searchedQueries = java.util.Collections.synchronizedList(mutableListOf<String>())
         val injectedSearchTool = AiSearchTool { query, _ ->
             searchedQueries += query
             MusicSearchPage(
@@ -138,7 +189,7 @@ class AiRecommendationRepositoryTest {
         val selectionBody = server.takeRequest().body.readUtf8()
 
         // 本地搜索词直接来自口味画像（无第一次 LLM 调用）
-        assertEquals(listOf("周杰伦", "Seed Artist"), searchedQueries)
+        assertEquals(setOf("Seed Artist", "周杰伦"), searchedQueries.toSet())
         // 整个流程只发 1 次 LLM 请求
         assertEquals(1, server.requestCount)
         assertEquals(listOf("晴天", "七里香"), result.map { it.title })

@@ -40,11 +40,8 @@ class RadioHistoryStore(
                     positiveTrackIds += event.trackId
                 }
 
-                RadioFeedbackType.MILD_NEGATIVE,
-                RadioFeedbackType.STRONG_NEGATIVE,
-                -> {
-                    negativeTrackIds += event.trackId
-                }
+                RadioFeedbackType.STRONG_NEGATIVE -> negativeTrackIds += event.trackId
+                RadioFeedbackType.MILD_NEGATIVE -> Unit
             }
         }
 
@@ -68,7 +65,7 @@ class RadioHistoryStore(
                 val negativeScore = negatives.fold(0) { score, event ->
                     score + if (event.type == RadioFeedbackType.STRONG_NEGATIVE) 2 else 1
                 }
-                if (negatives.size >= 2 && negativeScore >= 4 && negativeScore > positiveScore) {
+                if ((negatives.size >= 3 || negatives.count { it.type == RadioFeedbackType.STRONG_NEGATIVE } >= 2) && negativeScore > positiveScore) {
                     negativeArtistKeys += artist
                 } else if (positiveScore > 0) {
                     positiveArtistKeys += artist
@@ -393,7 +390,14 @@ class RadioHistoryStore(
         val profile = readTasteProfile()
         val artists = profile.artists.toMutableList()
         val artistKey = event.artistKey.ifBlank { normalizeArtistKey(event.artist) }
-        if (artistKey.isNotBlank()) {
+        // An ordinary skip affects the song first. Escalate only after different
+        // songs by this artist were skipped, without an intervening positive signal.
+        val priorArtistTracks = profile.tracks.filter { normalizeArtistKey(it.artist) == artistKey }
+            .sortedByDescending { it.lastUpdatedMs }
+        val consecutiveSkipped = priorArtistTracks.takeWhile { !it.positive }
+            .filter { it.key != radioStableTrackKey(event.title, event.artist) }
+        val affectArtist = event.type != RadioFeedbackType.MILD_NEGATIVE || consecutiveSkipped.size >= 2
+        if (artistKey.isNotBlank() && affectArtist) {
             val index = artists.indexOfFirst { it.key == artistKey }
             if (index >= 0) {
                 val existing = artists[index]
@@ -497,22 +501,22 @@ class RadioHistoryStore(
     }
 
     private fun boundArtists(artists: List<TasteArtistStat>): List<TasteArtistStat> {
-        return artists.asSequence()
-            .filter { it.name.isNotBlank() }
-            .sortedWith(
-                compareByDescending<TasteArtistStat> { it.positiveScore - it.negativeScore }
-                    .thenByDescending { it.lastUpdatedMs },
-            )
-            .take(MAX_PROFILE_ARTISTS)
-            .toList()
+        val eligible = artists.filter { it.name.isNotBlank() }
+        val negative = eligible.filter { it.negativeScore > it.positiveScore }
+            .sortedByDescending { it.lastUpdatedMs }.take(MAX_PROFILE_ARTISTS / 3)
+        val other = eligible.filter { it.key !in negative.map { n -> n.key } }
+            .sortedWith(compareByDescending<TasteArtistStat> { it.positiveScore - it.negativeScore }
+                .thenByDescending { it.lastUpdatedMs })
+        return negative + other.take(MAX_PROFILE_ARTISTS - negative.size)
     }
 
     private fun boundTracks(tracks: List<TasteTrackRef>): List<TasteTrackRef> {
-        return tracks.asSequence()
-            .filter { it.title.isNotBlank() }
-            .sortedByDescending(TasteTrackRef::lastUpdatedMs)
-            .take(MAX_PROFILE_TRACKS)
-            .toList()
+        val recent = tracks.filter { it.title.isNotBlank() }.sortedByDescending { it.lastUpdatedMs }
+        val negative = recent.filter { !it.positive }.take(MAX_PROFILE_TRACKS / 2)
+        val positive = recent.filter { it.positive }.take(MAX_PROFILE_TRACKS / 2)
+        val reserved = negative + positive
+        return (reserved + recent.filter { t -> reserved.none { it.key == t.key } }
+            .take(MAX_PROFILE_TRACKS - reserved.size)).sortedByDescending { it.lastUpdatedMs }
     }
 
     private fun normalizeArtistKey(artist: String): String {

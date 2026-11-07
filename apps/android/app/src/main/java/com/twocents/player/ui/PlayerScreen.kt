@@ -214,8 +214,7 @@ fun PlayerApp(
         if (target == destination) return
         focusManager.clearFocus(force = true)
         destination = target
-        if (target == PlayerDestination.DISCOVER &&
-            chartsState.charts.isEmpty() && !chartsState.isLoading) {
+        if (target == PlayerDestination.DISCOVER) {
             viewModel.refreshCharts()
         }
     }
@@ -261,6 +260,10 @@ fun PlayerApp(
                     currentTrackId = currentTrack?.id,
                     onQueryChange = viewModel::updateSearchQuery,
                     onSearch = viewModel::searchTracks,
+                    onSelectArtist = { artist ->
+                        selectDestination(PlayerDestination.DISCOVER)
+                        viewModel.selectMusicArtist(artist)
+                    },
                     onLoadMore = viewModel::loadMoreSearchTracks,
                     onNavigateBack = { selectDestination(PlayerDestination.HOME) },
                     onSelectTrack = viewModel::selectTrack,
@@ -272,12 +275,14 @@ fun PlayerApp(
                     state = chartsState,
                     currentTrackId = currentTrack?.id,
                     onNavigateBack = {
-                        if (chartsState.selectedChart != null) viewModel.navigateBackFromCharts()
+                        if (chartsState.selectedChart != null || chartsState.selectedArtist != null) viewModel.navigateBackFromCharts()
                         else selectDestination(PlayerDestination.HOME)
                     },
                     onRefresh = viewModel::refreshCharts,
                     onCategorySelected = viewModel::selectChartCategory,
                     onChartSelected = viewModel::selectMusicChart,
+                    onArtistSelected = viewModel::selectMusicArtist,
+                    onDiscoverArtistsSelected = viewModel::selectDiscoverArtists,
                     onRetryChartTracks = viewModel::retrySelectedChart,
                     onPlayAll = viewModel::playSelectedChart,
                     onSelectTrack = viewModel::selectChartTrack,
@@ -351,6 +356,11 @@ fun PlayerApp(
             viewModel.openLyricsScreen()
         },
         onDislikeRecommendation = viewModel::dislikeCurrentRadioTrack,
+        onOpenArtist = { name ->
+            isNowPlayingVisible = false
+            selectDestination(PlayerDestination.DISCOVER)
+            viewModel.openArtistByName(name)
+        },
     )
 
     if (lyricsState.isVisible) {

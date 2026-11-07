@@ -14,6 +14,7 @@ import com.twocents.player.data.AndroidRadioDiagnosticLogger
 import com.twocents.player.data.FavoritesStore
 import com.twocents.player.data.MusicLibraryRepository
 import com.twocents.player.data.MusicChart
+import com.twocents.player.data.MusicArtist
 import com.twocents.player.data.MusicChartCategory
 import com.twocents.player.data.MusicChartsRepository
 import com.twocents.player.data.NeteaseHotSongsRepository
@@ -21,6 +22,7 @@ import com.twocents.player.data.NeteaseSearchRepository
 import com.twocents.player.data.NeteaseSimiRepository
 import com.twocents.player.data.RadioSessionStore
 import com.twocents.player.data.PlaybackState
+import com.twocents.player.data.AudioQualityInfo
 import com.twocents.player.data.RadioFeedbackEvent
 import com.twocents.player.data.RadioFeedbackType
 import com.twocents.player.data.RadioExposureEvent
@@ -39,6 +41,8 @@ import com.twocents.player.data.withCanonicalIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -107,8 +111,19 @@ class PlayerViewModel(
     )
     private val musicChartsRepository = MusicChartsRepository()
     private val hotSongsRepository = NeteaseHotSongsRepository(chartsRepository = musicChartsRepository)
+    private val radioPromptLog by lazy {
+        com.twocents.player.data.RadioPromptLog(java.io.File(application.filesDir, "radio_prompts"))
+    }
     private val aiRecommendationRepository = AiRecommendationRepository(
+        enableAdjacentDiscovery = true,
+        requestAudit = { entry ->
+            radioPromptLog.append(entry)
+        },
         hotSongsProvider = { limit -> hotSongsRepository.fetchHotTracks(limit) },
+        artistTracksProvider = { name ->
+            musicChartsRepository.searchArtists(name).firstOrNull { it.name.equals(name, true) }
+                ?.let { musicChartsRepository.fetchArtistTracks(it.id) }.orEmpty()
+        },
     )
     private val favoritesStore = FavoritesStore(application)
     private val radioSessionStore = RadioSessionStore(application)
@@ -131,6 +146,10 @@ class PlayerViewModel(
     private var latestSearchRequestId = 0L
     private var latestChartsRequestId = 0L
     private var latestChartTracksRequestId = 0L
+    private var queuePrefetchJob: Job? = null
+    private var playbackResolveJob: Job? = null
+    private var awaitingPlayerTrackId: String? = null
+    private var isResolvingTrack = false
     private var latestPlaybackRequestId = 0L
     private var latestPlayerCommandId = 0L
     private var latestLyricsRequestId = 0L
@@ -266,6 +285,7 @@ class PlayerViewModel(
         } else {
             playlist.lastIndex
         }
+        recordExplicitReplay(playlist[prevIndex])
         prepareTrackForPlayback(
             queue = playlist,
             index = prevIndex,
@@ -367,6 +387,7 @@ class PlayerViewModel(
         chartsState = chartsState.copy(
             isVisible = true,
             selectedChart = null,
+            selectedArtist = null,
             isLoadingTracks = false,
             tracks = emptyList(),
             tracksErrorMessage = null,
@@ -375,10 +396,11 @@ class PlayerViewModel(
     }
 
     fun navigateBackFromCharts() {
-        if (chartsState.selectedChart != null) {
+        if (chartsState.selectedChart != null || chartsState.selectedArtist != null) {
             latestChartTracksRequestId += 1L
             chartsState = chartsState.copy(
                 selectedChart = null,
+                selectedArtist = null,
                 isLoadingTracks = false,
                 tracks = emptyList(),
                 tracksErrorMessage = null,
@@ -393,6 +415,7 @@ class PlayerViewModel(
         chartsState = chartsState.copy(
             isVisible = false,
             selectedChart = null,
+            selectedArtist = null,
             isLoadingTracks = false,
             tracks = emptyList(),
             tracksErrorMessage = null,
@@ -403,7 +426,62 @@ class PlayerViewModel(
         chartsState = chartsState.copy(selectedCategory = category)
     }
 
+    fun selectDiscoverArtists(showArtists: Boolean) {
+        chartsState = chartsState.copy(showArtists = showArtists)
+        if (showArtists) refreshArtists() else refreshCharts()
+    }
+
+    private fun refreshArtists() {
+        if (chartsState.isLoadingArtists) return
+        chartsState = chartsState.copy(isLoadingArtists = true, artistsError = null)
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { musicChartsRepository.fetchPopularArtists() } }
+                .onSuccess { chartsState = chartsState.copy(artists = it, isLoadingArtists = false) }
+                .onFailure { chartsState = chartsState.copy(artistsError = it.message ?: "歌手列表加载失败", isLoadingArtists = false) }
+        }
+    }
+
+    fun selectMusicArtist(artist: MusicArtist) {
+        val requestId = ++latestChartTracksRequestId
+        chartsState = chartsState.copy(selectedArtist = artist, selectedChart = null, tracks = emptyList(),
+            isLoadingTracks = true, tracksErrorMessage = null)
+        loadArtistTracks(artist, requestId)
+    }
+
+    fun openArtistByName(name: String) {
+        val requestId = ++latestChartTracksRequestId
+        chartsState = chartsState.copy(selectedArtist = MusicArtist(0, name, "", 0),
+            selectedChart = null, tracks = emptyList(), isLoadingTracks = true, tracksErrorMessage = null)
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { musicChartsRepository.searchArtists(name) } }
+                .onSuccess { artists ->
+                    if (requestId != latestChartTracksRequestId) return@onSuccess
+                    val artist = artists.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                    if (artist != null) selectMusicArtist(artist)
+                    else chartsState = chartsState.copy(isLoadingTracks = false, tracksErrorMessage = "未找到这位歌手")
+                }.onFailure {
+                    if (requestId == latestChartTracksRequestId) chartsState = chartsState.copy(
+                        isLoadingTracks = false, tracksErrorMessage = "歌手信息加载失败，请稍后重试")
+                }
+        }
+    }
+
+    private fun loadArtistTracks(artist: MusicArtist, requestId: Long) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { musicChartsRepository.fetchArtistTracks(artist.id) } }
+                .onSuccess { tracks ->
+                    if (requestId != latestChartTracksRequestId || chartsState.selectedArtist?.id != artist.id) return@onSuccess
+                    chartsState = chartsState.copy(tracks = tracks.map(::normalizeTrack), isLoadingTracks = false,
+                        tracksErrorMessage = if (tracks.isEmpty()) "这位歌手暂时没有可展示的热门歌曲。" else null)
+                }.onFailure {
+                    if (requestId != latestChartTracksRequestId || chartsState.selectedArtist?.id != artist.id) return@onFailure
+                    chartsState = chartsState.copy(isLoadingTracks = false, tracksErrorMessage = it.message ?: "歌手歌曲加载失败")
+                }
+        }
+    }
+
     fun refreshCharts() {
+        if (chartsState.showArtists) { refreshArtists(); return }
         if (chartsState.isLoading || chartsState.isRefreshing) return
 
         val hasCachedCharts = chartsState.charts.isNotEmpty()
@@ -443,6 +521,7 @@ class PlayerViewModel(
         val requestId = ++latestChartTracksRequestId
         chartsState = chartsState.copy(
             selectedChart = chart,
+            selectedArtist = null,
             isLoadingTracks = true,
             tracks = emptyList(),
             tracksErrorMessage = null,
@@ -451,6 +530,17 @@ class PlayerViewModel(
     }
 
     fun retrySelectedChart() {
+        chartsState.selectedArtist?.let { artist ->
+            if (artist.id == 0L) {
+                if (!chartsState.isLoadingTracks) openArtistByName(artist.name)
+                return
+            }
+            if (!chartsState.isLoadingTracks) {
+                chartsState = chartsState.copy(isLoadingTracks = true, tracksErrorMessage = null)
+                loadArtistTracks(artist, ++latestChartTracksRequestId)
+            }
+            return
+        }
         val chart = chartsState.selectedChart ?: return
         if (chartsState.isLoadingTracks) return
         val requestId = ++latestChartTracksRequestId
@@ -657,6 +747,7 @@ class PlayerViewModel(
                         favorites = favorites,
                         history = radioHistoryStore.loadSnapshot(),
                         session = initialSession,
+                        preferFastStart = playAfterRefresh,
                         minimumRequiredAppend = if (playAfterRefresh) {
                             RADIO_START_MIN_APPEND
                         } else {
@@ -754,6 +845,7 @@ class PlayerViewModel(
     fun searchTracks() {
         val query = searchState.query.trim()
         if (query.isBlank()) {
+            latestSearchRequestId += 1
             searchState = searchState.copy(
                 activeQuery = "",
                 isLoading = false,
@@ -766,6 +858,7 @@ class PlayerViewModel(
                 nextNeteaseOffset = 0,
                 nextKuwoOffset = 0,
                 results = emptyList(),
+                artists = emptyList(),
             )
             return
         }
@@ -784,8 +877,19 @@ class PlayerViewModel(
                 nextNeteaseOffset = 0,
                 nextKuwoOffset = 0,
                 results = emptyList(),
+                artists = emptyList(),
             )
 
+            val artists = withContext(Dispatchers.IO) {
+                runCatching {
+                    musicChartsRepository.searchArtists(query)
+                        .firstOrNull { it.name.trim() == query }
+                        ?.let { listOf(it) }
+                        .orEmpty()
+                }.getOrDefault(emptyList())
+            }
+            if (requestId != latestSearchRequestId) return@launch
+            searchState = searchState.copy(artists = artists)
             runCatching {
                 withContext(Dispatchers.IO) {
                     musicLibraryRepository.searchTracks(
@@ -816,7 +920,8 @@ class PlayerViewModel(
                     isLoading = false,
                     isLoadingMore = false,
                     results = emptyList(),
-                    errorMessage = it.message ?: "搜索失败，请稍后重试",
+                    artists = artists,
+                    errorMessage = if (artists.isEmpty()) it.message ?: "搜索失败，请稍后重试" else null,
                     loadMoreErrorMessage = null,
                     canLoadMore = false,
                     nextOffset = 0,
@@ -883,6 +988,7 @@ class PlayerViewModel(
         if (index != playbackState.currentIndex) {
             recordCurrentAiTrackSkipped()
         }
+        recordExplicitReplay(playlist[index])
         prepareTrackForPlayback(
             queue = playlist,
             index = index,
@@ -894,6 +1000,7 @@ class PlayerViewModel(
     fun selectTrack(track: Track) {
         val queue = searchState.results.ifEmpty { listOf(track) }.map(::normalizeTrack)
         val selectedIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        recordExplicitReplay(track)
         closeSearch()
         prepareTrackForPlayback(
             queue = queue,
@@ -974,6 +1081,14 @@ class PlayerViewModel(
         }
     }
 
+    fun onAudioQualityChanged(trackId: String?, quality: AudioQualityInfo?) {
+        if (isResolvingTrack || awaitingPlayerTrackId != null) return
+        if (trackId == null || trackId != playbackState.currentTrack?.id) return
+        if (quality != playbackState.audioQuality) {
+            playbackState = playbackState.copy(audioQuality = quality)
+        }
+    }
+
     fun onPlayerIsPlayingChanged(isPlaying: Boolean) {
         if (playbackState.currentTrack == null) return
         if (playbackState.isPreparing) return
@@ -981,7 +1096,7 @@ class PlayerViewModel(
     }
 
     fun onPlayerProgress(positionMs: Long, durationMs: Long) {
-        if (playbackState.isPreparing || pendingPlayerCommand is PlayerCommand.LoadTrack) return
+        if (playbackState.isPreparing || awaitingPlayerTrackId != null || pendingPlayerCommand is PlayerCommand.LoadTrack) return
         val currentTrack = playbackState.currentTrack ?: return
         val normalizedDuration = durationMs.takeIf { it > 0 } ?: currentTrack.durationMs
         if (
@@ -1039,6 +1154,12 @@ class PlayerViewModel(
         playWhenReady: Boolean = isPlaying,
         isPreparing: Boolean = false,
     ) {
+        val reportedId = queue.getOrNull(currentIndex)?.id
+        if (isResolvingTrack) return
+        if (awaitingPlayerTrackId != null) {
+            if (reportedId != awaitingPlayerTrackId) return
+            awaitingPlayerTrackId = null
+        }
         val previousTrack = playbackState.currentTrack
         val previousPositionMs = playbackState.currentPositionMs
         val previousDurationMs = previousTrack?.durationMs ?: 0L
@@ -1102,6 +1223,7 @@ class PlayerViewModel(
 
         playbackState = playbackState.copy(
             currentTrack = updatedTrack,
+            audioQuality = playbackState.audioQuality.takeIf { previousTrack?.id == updatedTrack.id },
             playlist = updatedQueue,
             currentIndex = safeIndex,
             currentPositionMs = positionMs.coerceAtLeast(0L),
@@ -1139,9 +1261,12 @@ class PlayerViewModel(
         )
     }
 
-    fun onPlayerError(message: String?) {
+    fun onPlayerError(message: String?, reportedTrackId: String? = null) {
         val failedTrack = playbackState.currentTrack ?: return
+        if (reportedTrackId != null && reportedTrackId != failedTrack.id) return
+        if (isResolvingTrack) return
         val currentIndex = playbackState.currentIndex
+        val resumePosition = playbackState.currentPositionMs
         val shouldResume = playbackState.playWhenReady || playbackState.isPlaying
         radioDiagnosticLogger.debug(
             "Playback error: track=${failedTrack.id}, index=$currentIndex, " +
@@ -1177,7 +1302,7 @@ class PlayerViewModel(
                 queue = clearedPlaylist,
                 index = currentIndex,
                 playWhenReady = true,
-                startPositionMs = 0L,
+                startPositionMs = resumePosition,
                 source = activePlaybackSource,
             )
             return
@@ -1210,10 +1335,16 @@ class PlayerViewModel(
     ) {
         if (queue.isEmpty() || index !in queue.indices) return
 
+        playbackResolveJob?.cancel()
+        queuePrefetchJob?.cancel()
         applyPlaybackSource(source)
 
         val normalizedQueue = queue.map(::normalizeTrack)
         val targetTrack = normalizedQueue[index]
+        awaitingPlayerTrackId = targetTrack.id
+        playbackState = playbackState.copy(audioQuality = null)
+        isResolvingTrack = targetTrack.audioUrl.isBlank()
+        radioDiagnosticLogger.debug("Playback request: track=${targetTrack.id}, source=$source")
         val requestId = ++latestPlaybackRequestId
         if (targetTrack.audioUrl.isNotBlank()) {
             commitPlayableQueue(
@@ -1252,7 +1383,7 @@ class PlayerViewModel(
             statusMessage = "正在准备播放 ${targetTrack.title}...",
         )
 
-        viewModelScope.launch {
+        playbackResolveJob = viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
                     if (source == PlaybackSource.AI && tracksToResolve.size > 1) {
@@ -1262,7 +1393,8 @@ class PlayerViewModel(
                     }
                 }
             }.onSuccess { resolvedProbeTracks ->
-                if (requestId != latestPlaybackRequestId) return@onSuccess
+                if (requestId != latestPlaybackRequestId || source != activePlaybackSource) return@onSuccess
+                isResolvingTrack = false
                 val queueWithResolvedTracks = mergeResolvedQueue(normalizedQueue, resolvedProbeTracks)
                 val playableProbeIndex = probeIndices.firstOrNull { probeIndex ->
                     queueWithResolvedTracks[probeIndex].audioUrl.isNotBlank()
@@ -1333,7 +1465,8 @@ class PlayerViewModel(
                 )
             }.onFailure {
                 if (it is CancellationException) throw it
-                if (requestId != latestPlaybackRequestId) return@onFailure
+                if (requestId != latestPlaybackRequestId || source != activePlaybackSource) return@onFailure
+                isResolvingTrack = false
                 discardUnplayableRadioTracks(tracksToResolve, emptyList())
                 if (
                     tryNextPlaybackCandidate(
@@ -1369,45 +1502,27 @@ class PlayerViewModel(
         requestId: Long,
         source: PlaybackSource,
     ) {
-        val unresolvedTracks = ((focusIndex + 1) until queue.size)
-            .map(queue::get)
-            .filter { track -> track.id.isNotBlank() && track.audioUrl.isBlank() }
+        val unresolvedTracks = queue.drop(focusIndex + 1).filter { it.id.isNotBlank() && it.audioUrl.isBlank() }
         if (unresolvedTracks.isEmpty()) return
-
-        viewModelScope.launch {
+        queuePrefetchJob?.cancel()
+        queuePrefetchJob = viewModelScope.launch {
             var resolvedQueue = queue
-            val priorityTrack = unresolvedTracks.first()
-            val priorityResult = runCatching {
-                withContext(Dispatchers.IO) {
-                    musicLibraryRepository.resolvePlayableTracks(listOf(priorityTrack))
+            // Resolve the next song first, then small batches instead of flooding all providers.
+            val batches = listOf(unresolvedTracks.take(1)) + unresolvedTracks.drop(1).chunked(3)
+            for (batch in batches) {
+                delay(750)
+                if (requestId != latestPlaybackRequestId || source != activePlaybackSource) return@launch
+                val result = runCatching {
+                    withContext(Dispatchers.IO) { musicLibraryRepository.resolvePlayableTracks(batch) }
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    emptyList()
                 }
-            }.getOrElse { error ->
-                if (error is CancellationException) throw error
-                emptyList()
+                if (requestId != latestPlaybackRequestId || source != activePlaybackSource) return@launch
+                discardUnplayableRadioTracks(batch, result)
+                resolvedQueue = mergeResolvedQueue(resolvedQueue, result)
+                publishResolvedQueue(resolvedQueue, requestId, source)
             }
-            if (requestId != latestPlaybackRequestId) return@launch
-            discardUnplayableRadioTracks(listOf(priorityTrack), priorityResult)
-            resolvedQueue = mergeResolvedQueue(resolvedQueue, priorityResult)
-            publishResolvedQueue(resolvedQueue, requestId, source)
-
-            val remainingTracks = unresolvedTracks.drop(1)
-            if (remainingTracks.isEmpty()) {
-                maybeAutoQueueMoreAiRecommendations()
-                return@launch
-            }
-
-            val remainingResults = runCatching {
-                withContext(Dispatchers.IO) {
-                    musicLibraryRepository.resolvePlayableTracks(remainingTracks)
-                }
-            }.getOrElse { error ->
-                if (error is CancellationException) throw error
-                emptyList()
-            }
-            if (requestId != latestPlaybackRequestId) return@launch
-            discardUnplayableRadioTracks(remainingTracks, remainingResults)
-            resolvedQueue = mergeResolvedQueue(resolvedQueue, remainingResults)
-            publishResolvedQueue(resolvedQueue, requestId, source)
             maybeAutoQueueMoreAiRecommendations()
         }
     }
@@ -1472,18 +1587,21 @@ class PlayerViewModel(
         requestId: Long,
         source: PlaybackSource,
     ) {
-        if (requestId != latestPlaybackRequestId) return
-        val currentTrackId = playbackState.currentTrack?.id ?: return
-        val currentIndex = queue.indexOfFirst { track -> track.id == currentTrackId }
-        if (currentIndex < 0) return
-
-        commitPlayableQueue(
-            queue = queue,
-            index = currentIndex,
-            playWhenReady = playbackState.playWhenReady,
-            startPositionMs = playbackState.currentPositionMs,
-            source = source,
-        )
+        if (requestId != latestPlaybackRequestId || source != activePlaybackSource) return
+        val currentTrack = playbackState.currentTrack ?: return
+        val playable = queue.map(::normalizeTrack).filter { it.audioUrl.isNotBlank() }
+        val index = playable.indexOfFirst { it.id == currentTrack.id }
+        if (index < 0) return
+        val merged = playable.toMutableList().apply { this[index] = currentTrack }
+        playbackState = playbackState.copy(playlist = merged, currentIndex = index)
+        val pending = pendingPlayerCommand
+        if (pending is PlayerCommand.LoadTrack && pending.queue.getOrNull(pending.index)?.id == currentTrack.id) {
+            // First load has not reached the controller yet; do not replace it with an update.
+            pendingPlayerCommand = pending.copy(queue = merged, index = index)
+        } else {
+            emitPlayerCommand(PlayerCommand.UpdateQueue(nextPlayerCommandId(), merged, currentTrack.id))
+        }
+        radioDiagnosticLogger.debug("Queue extended without restart: track=${currentTrack.id}, count=${merged.size}")
     }
 
     private fun tryNextPlaybackCandidate(
@@ -1827,13 +1945,12 @@ class PlayerViewModel(
                         .takeIf { it >= 0 }
                         ?: 0
                 }
-                prepareTrackForPlayback(
-                    queue = updatedQueue,
-                    index = targetIndex,
-                    playWhenReady = if (advanceToFirstNewTrack) true else playbackState.playWhenReady,
-                    startPositionMs = if (advanceToFirstNewTrack) 0L else playbackState.currentPositionMs,
-                    source = PlaybackSource.AI,
-                )
+                if (advanceToFirstNewTrack) {
+                    prepareTrackForPlayback(updatedQueue, targetIndex, true, source = PlaybackSource.AI)
+                } else {
+                    publishResolvedQueue(updatedQueue, latestPlaybackRequestId, PlaybackSource.AI)
+                    prefetchUnresolvedQueue(updatedQueue, targetIndex, latestPlaybackRequestId, PlaybackSource.AI)
+                }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 val activeSession = radioSession
@@ -2037,6 +2154,15 @@ class PlayerViewModel(
                 artist = normalizedTrack.artist,
             ),
         )
+    }
+
+    private fun recordExplicitReplay(track: Track) {
+        val normalized = normalizeTrack(track)
+        val snapshot = radioHistoryStore.loadSnapshot()
+        if (normalized.id !in snapshot.recentTrackIds &&
+            snapshot.tasteProfile.tracks.none { it.key == normalized.radioStableTrackKey() }) return
+        if (activePlaybackSource == PlaybackSource.AI) recordAiFeedback(normalized, RadioFeedbackType.REPLAY_POSITIVE)
+        else recordTasteFeedback(normalized, RadioFeedbackType.REPLAY_POSITIVE)
     }
 
     private fun maybeRecordAiReplay(targetPositionMs: Long) {

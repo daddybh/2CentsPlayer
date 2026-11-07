@@ -18,13 +18,13 @@ public struct RadioHistory: Codable, Equatable, Sendable {
         result.events = effective
         for event in latestEffective {
             if event.type.isPositive { result.positiveTrackIds.insert(event.trackId) }
-            else { result.negativeTrackIds.insert(event.trackId) }
+            else if event.type == .strongNegative { result.negativeTrackIds.insert(event.trackId) }
         }
         for (artist, group) in Dictionary(grouping: latestEffective, by: \.artistKey) {
             let positive = group.filter { $0.type.isPositive }.reduce(0) { $0 + $1.type.weight }
             let negatives = group.filter { !$0.type.isPositive }
             let negative = negatives.reduce(0) { $0 + $1.type.weight }
-            if negatives.count >= 2 && negative >= 4 && negative > positive { result.negativeArtistKeys.insert(artist) }
+            if (negatives.count >= 3 || negatives.filter { $0.type == .strongNegative }.count >= 2) && negative > positive { result.negativeArtistKeys.insert(artist) }
             else if positive > 0 { result.positiveArtistKeys.insert(artist) }
         }
         let signals = effective.map { ($0.trackId, $0.artistKey, $0.timestampMs, "") }
@@ -40,7 +40,9 @@ public struct RadioHistory: Codable, Equatable, Sendable {
     public mutating func record(_ event: RadioFeedbackEvent, inRadio: Bool, now: Int64) {
         if inRadio { events.append(event); prune(now: now) }
         let key = event.artistKey.isEmpty ? event.artist.radioArtistKey : event.artistKey
-        if !key.isEmpty {
+        let previous = tasteProfile.tracks.filter { $0.artist.radioArtistKey == key }.sorted { $0.lastUpdatedMs > $1.lastUpdatedMs }
+        let skipped = previous.prefix { !$0.positive }.filter { $0.key != "\(event.title.normalizedForMatch)::\(event.artist.radioArtistKey.normalizedForMatch)" }
+        if !key.isEmpty && (event.type != .mildNegative || skipped.count >= 2) {
             let index = tasteProfile.artists.firstIndex { $0.key == key }
             var stat = index.map { tasteProfile.artists[$0] } ?? TasteArtist(key: key, name: event.artist.trimmingCharacters(in: .whitespacesAndNewlines))
             if stat.name.isEmpty { stat.name = event.artist.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -104,14 +106,21 @@ public struct RadioHistory: Codable, Equatable, Sendable {
             .enumerated().sorted { $0.element.timestampMs == $1.element.timestampMs ? $0.offset < $1.offset : $0.element.timestampMs < $1.element.timestampMs }.map(\.element).suffix(200))
     }
     private mutating func boundProfile() {
-        tasteProfile.artists = Array(tasteProfile.artists.filter { !$0.name.isEmpty }.enumerated().sorted {
+        let eligible = tasteProfile.artists.filter { !$0.name.isEmpty }
+        let negative = Array(eligible.filter { $0.netScore < 0 }.sorted { $0.lastUpdatedMs > $1.lastUpdatedMs }.prefix(20))
+        let reserved = Set(negative.map(\.key))
+        let other = eligible.filter { !reserved.contains($0.key) }.enumerated().sorted {
             if $0.element.netScore != $1.element.netScore { return $0.element.netScore > $1.element.netScore }
             if $0.element.lastUpdatedMs != $1.element.lastUpdatedMs { return $0.element.lastUpdatedMs > $1.element.lastUpdatedMs }
             return $0.offset < $1.offset
-        }.prefix(60).map(\.element))
-        tasteProfile.tracks = Array(tasteProfile.tracks.filter { !$0.title.isEmpty }.enumerated().sorted {
+        }.map(\.element)
+        tasteProfile.artists = negative + other.prefix(60 - negative.count)
+        let recent = tasteProfile.tracks.filter { !$0.title.isEmpty }.enumerated().sorted {
             $0.element.lastUpdatedMs == $1.element.lastUpdatedMs ? $0.offset < $1.offset : $0.element.lastUpdatedMs > $1.element.lastUpdatedMs
-        }.prefix(80).map(\.element))
+        }.map(\.element)
+        let selected = Array(recent.filter { !$0.positive }.prefix(40)) + Array(recent.filter { $0.positive }.prefix(40))
+        let keys = Set(selected.map(\.key))
+        tasteProfile.tracks = (selected + recent.filter { !keys.contains($0.key) }.prefix(80 - selected.count)).sorted { $0.lastUpdatedMs > $1.lastUpdatedMs }
     }
 }
 

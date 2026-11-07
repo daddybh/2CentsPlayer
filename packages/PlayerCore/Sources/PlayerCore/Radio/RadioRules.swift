@@ -11,11 +11,11 @@ public enum RadioRules {
         return RadioRequest(boundaryState: boundary, waveTargets: boundary.targets,
             favoriteSeeds: seeds(favorites: favorites, history: history, session: session),
             positiveTrackIds: history.positiveTrackIds.union(session.favoritedTrackIds),
-            negativeTrackIds: history.negativeTrackIds.union(session.skippedTrackIds),
+            negativeTrackIds: history.negativeTrackIds,
             avoidTrackIds: Set(session.queuedRecommendations.map { $0.track.id }).union(session.playedTrackIds)
                 .union(session.unavailableTrackIds).union(history.recentTrackIds.prefix(15)),
             avoidArtistKeys: Set(history.recentArtistKeys.prefix(3)), positiveArtistKeys: history.positiveArtistKeys,
-            negativeArtistKeys: history.negativeArtistKeys, avoidTrackKeys: Set(history.recentTrackKeys.prefix(15)), tasteProfile: history.tasteProfile)
+            negativeArtistKeys: history.negativeArtistKeys, avoidTrackKeys: Set(history.recentTrackKeys.prefix(15)), tasteProfile: history.tasteProfile, sessionFeedback: Array(history.events.filter { $0.timestampMs >= session.startedAtMs }.suffix(12)))
     }
 
     public static func seeds(favorites: [Track], history: RadioHistorySnapshot, session: RadioSession, maximum: Int = 3) -> [Track] {
@@ -78,7 +78,12 @@ public enum RadioRules {
             let negative = request.negativeArtistKeys.contains(artist) ? 25 : 0
             let recent = request.avoidArtistKeys.contains(artist) ? 20 : 0
             let taste = request.tasteProfile.artists.first { $0.key == artist }?.netScore ?? 0
-            first.score = seedScore + multiSeed + sources + metadata + positive + min(10, max(-10, taste)) * 2 - negative - recent
+            let contextual = request.sessionFeedback.filter { $0.artistKey == artist }.suffix(3).reduce(0) {
+                $0 + ($1.type == .strongNegative ? -12 : ($1.type == .mildNegative ? 0 : $1.type.weight * 6))
+            }
+            let modelScore = first.retrievalSources.contains("deepseek-ranked") ? max(0, 120 - first.sourceRank * 10) : 0
+            let songPenalty = request.tasteProfile.tracks.contains { !$0.positive && $0.key == key } ? 5 : 0
+            first.score = modelScore + contextual - songPenalty + seedScore + multiSeed + sources + metadata + positive + min(10, max(-10, taste)) * 2 - negative - recent
             first.stableKey = key
             return first
         }.sorted(by: rankBefore)

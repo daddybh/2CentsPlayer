@@ -88,7 +88,7 @@ final class TestRadioClock: @unchecked Sendable {
         radio.expose(favorite); radio.favorite(favorite); radio.skip(favorite, positionMs: 31_000, durationMs: 100_000)
         XCTAssertTrue(radio.history.events.isEmpty)
         XCTAssertEqual(radio.history.tasteProfile.artists.first?.positiveScore, 2)
-        XCTAssertEqual(radio.history.tasteProfile.artists.first?.negativeScore, 1)
+        XCTAssertEqual(radio.history.tasteProfile.artists.first?.negativeScore, 0)
         let active = RadioController(engine: engine)
         let start = Task { try await active.start(favorites: [favorite], settings: RecommendationSettings(), apiKey: "") }
         try await engine.waitForCall(1); await engine.complete(["a"]); _ = try await start.value

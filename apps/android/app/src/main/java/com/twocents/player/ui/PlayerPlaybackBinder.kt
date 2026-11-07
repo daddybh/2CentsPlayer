@@ -11,6 +11,9 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import com.twocents.player.data.AudioQualityInfo
 import androidx.media3.session.MediaController
 import com.twocents.player.playback.PlaybackService
 import com.twocents.player.playback.toMediaItem
@@ -57,12 +60,19 @@ fun BindPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                viewModel.onPlayerError(error.message ?: error.errorCodeName)
+                // A timeline transition and source failure may arrive before onEvents.
+                // Recovery must target the controller's current item, not the previous song.
+                syncPlayerState(player, viewModel)
+                viewModel.onPlayerError(error.message ?: error.errorCodeName, player.currentMediaItem?.mediaId)
             }
         }
 
         player.addListener(listener)
         syncPlayerState(player, viewModel)
+        // Errors raised while the UI was disconnected are not replayed to new listeners.
+        player.playerError?.let { error ->
+            viewModel.onPlayerError(error.message ?: error.errorCodeName, player.currentMediaItem?.mediaId)
+        }
 
         onDispose {
             player.removeListener(listener)
@@ -102,6 +112,27 @@ fun BindPlayer(
                 viewModel.onPlayerCommandHandled(command.id)
             }
 
+            is PlayerCommand.UpdateQueue -> {
+                // Prefetch can finish after the user skips: never move playback backwards.
+                if (player.currentMediaItem?.mediaId == command.currentTrackId) {
+                    val queue = command.queue.filter { it.audioUrl.isNotBlank() }
+                    val index = queue.indexOfFirst { it.id == command.currentTrackId }
+                    if (index >= 0) {
+                        val current = player.currentMediaItemIndex
+                        val upcoming = queue.drop(index + 1).map { it.toMediaItem() }
+                        val existingUpcoming = (current + 1 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+                        if (existingUpcoming != upcoming.map { it.mediaId }) {
+                            player.replaceMediaItems(current + 1, player.mediaItemCount, upcoming)
+                        }
+                        val previous = queue.take(index).map { it.toMediaItem() }
+                        if ((0 until current).map { player.getMediaItemAt(it).mediaId } != previous.map { it.mediaId }) {
+                            player.replaceMediaItems(0, current, previous)
+                        }
+                    }
+                }
+                viewModel.onPlayerCommandHandled(command.id)
+            }
+
             is PlayerCommand.SetPlayWhenReady -> {
                 player.playWhenReady = command.playWhenReady
                 if (command.playWhenReady) {
@@ -125,7 +156,7 @@ fun BindPlayer(
         val player = controller ?: return@LaunchedEffect
 
         while (isActive) {
-            if (playbackState.currentTrack != null) {
+            if (playbackState.currentTrack != null && player.currentMediaItem?.mediaId == playbackState.currentTrack.id) {
                 viewModel.onPlayerProgress(
                     positionMs = player.currentPosition,
                     durationMs = player.duration,
@@ -160,4 +191,35 @@ private fun syncPlayerState(
         playWhenReady = player.playWhenReady,
         isPreparing = player.playbackState == Player.STATE_BUFFERING,
     )
+    viewModel.onAudioQualityChanged(player.currentMediaItem?.mediaId, selectedAudioQuality(player.currentTracks))
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun selectedAudioQuality(tracks: Tracks): AudioQualityInfo? {
+    for (group in tracks.groups) {
+        if (group.type != C.TRACK_TYPE_AUDIO) continue
+        for (index in 0 until group.length) {
+            if (!group.isTrackSelected(index)) continue
+            val format = group.getTrackFormat(index)
+            val codec = when (format.sampleMimeType) {
+                "audio/flac" -> "FLAC"
+                "audio/alac" -> "ALAC"
+                "audio/mpeg" -> "MP3"
+                "audio/mp4a-latm" -> "AAC"
+                "audio/opus" -> "Opus"
+                "audio/vorbis" -> "Vorbis"
+                "audio/raw" -> "PCM"
+                else -> return null
+            }
+            val bits = when (format.pcmEncoding) {
+                C.ENCODING_PCM_8BIT -> 8
+                C.ENCODING_PCM_16BIT -> 16
+                C.ENCODING_PCM_24BIT -> 24
+                C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 32
+                else -> 0
+            }
+            return AudioQualityInfo(codec, format.averageBitrate.coerceAtLeast(0), format.sampleRate.coerceAtLeast(0), bits)
+        }
+    }
+    return null
 }

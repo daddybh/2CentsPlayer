@@ -49,6 +49,7 @@ data class PlaybackState(
     val currentIndex: Int = 0,
     val isPreparing: Boolean = false,
     val statusMessage: String? = null,
+    val audioQuality: AudioQualityInfo? = null,
 )
 
 fun Track.sourceTrackId(): String {

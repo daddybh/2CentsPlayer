@@ -35,6 +35,7 @@ class RadioReplenishmentEngine(
         history: RadioHistorySnapshot,
         session: RadioSessionState,
         minimumRequiredAppend: Int = MIN_SAFE_APPEND,
+        preferFastStart: Boolean = false,
         requestTransform: (RadioRecommendationRequest) -> RadioRecommendationRequest = { it },
     ): RadioReplenishmentResult {
         val replenishStart = System.currentTimeMillis()
@@ -90,10 +91,10 @@ class RadioReplenishmentEngine(
                 MAX_ATTEMPTS
             }
             // aiFirst 时：第 0 轮让给 AI，第 1 轮起改用快速源（AI 无产出时的兜底）。
-            val useFastSource = fastCandidateSource != null && if (aiFirst && settings.isComplete) {
-                attempts > 0
-            } else {
-                attempts < fastAttemptLimit
+            val useFastSource = fastCandidateSource != null && when {
+                preferFastStart -> attempts == 0 || !settings.isComplete || aiRequestCount >= MAX_AI_REQUESTS_PER_REPLENISH
+                aiFirst && settings.isComplete -> attempts > 0
+                else -> attempts < fastAttemptLimit
             }
 
             val candidateStart = System.currentTimeMillis()

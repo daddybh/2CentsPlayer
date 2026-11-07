@@ -8,11 +8,11 @@ import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Kotlin is the reference implementation. Explicit fixture generation is opt-in. */
+/** Android v2 rules; the shared v1 fixture remains unchanged for iOS. */
 class RadioParityContractTest {
-    @Test fun androidMatchesSharedRadioCases() {
+    @Test fun androidMatchesV2RadioCases() {
         val update = System.getenv("RADIO_PARITY_UPDATE")?.takeIf { it.isNotBlank() }?.let(::File)
-        val root = JSONObject(update?.readText() ?: requireNotNull(javaClass.classLoader?.getResourceAsStream("radio-parity.json")).bufferedReader().use { it.readText() })
+        val root = JSONObject(update?.readText() ?: requireNotNull(javaClass.classLoader?.getResourceAsStream("radio-android-v2.json")).bufferedReader().use { it.readText() })
         val now = root.getLong("nowMs")
         root.getJSONArray("feedback").objects().forEach { input ->
             val result = JSONObject().put("skip", classifySkip(input.getLong("positionMs"), input.getLong("durationMs")).name)

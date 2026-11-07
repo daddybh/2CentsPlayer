@@ -3,6 +3,29 @@ import XCTest
 final class ListeningFlowTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    func testExactArtistSearchAndCompactPlayerNavigation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-library"]
+        app.launch()
+        app.tabBars.buttons["搜索"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap(); search.typeText("2Cents Studio")
+        let card = app.staticTexts["查看热门歌曲"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5)); card.tap()
+        XCTAssertTrue(app.buttons["播放全部"].waitForExistence(timeout: 5))
+        app.buttons["播放全部"].tap()
+        XCTAssertTrue(app.buttons["miniPlayer"].waitForExistence(timeout: 5))
+        app.buttons["miniPlayer"].tap()
+        let queue = app.buttons["队列"]
+        XCTAssertTrue(queue.waitForExistence(timeout: 5))
+        XCTAssertTrue(queue.isHittable)
+        XCTAssertLessThanOrEqual(queue.frame.maxY, app.windows.firstMatch.frame.maxY)
+        XCTAssertFalse(app.staticTexts["为什么是这首歌"].exists)
+        app.buttons["2Cents Studio"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["播放全部"].waitForExistence(timeout: 5))
+    }
+
     func testSearchPlayFavoriteLyricsQueueAndRestore() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--reset-library"]
@@ -30,7 +53,7 @@ final class ListeningFlowTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.buttons["队列"].tap()
         XCTAssertTrue(app.buttons["播放 夜色漫步，Listening Room"].waitForExistence(timeout: 5))
-        app.buttons["播放 夜色漫步，Listening Room"].tap()
+        app.buttons.matching(identifier: "播放 夜色漫步，Listening Room").allElementsBoundByIndex.first(where: { $0.isHittable })!.tap()
         app.buttons["完成"].tap()
         app.buttons["收起"].tap()
         app.terminate()
@@ -40,6 +63,23 @@ final class ListeningFlowTests: XCTestCase {
         app.tabBars.buttons["音乐库"].tap()
         XCTAssertTrue(app.buttons["取消收藏 午后旋律"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["随机播放"].exists)
+    }
+
+    func testPopularArtistsAndPlayback() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-library"]
+        app.launch()
+        app.tabBars.buttons["发现"].tap()
+        app.segmentedControls.buttons["歌手"].tap()
+        let artist = app.staticTexts["2Cents Studio"]
+        XCTAssertTrue(artist.waitForExistence(timeout: 5))
+        artist.tap()
+        XCTAssertTrue(app.staticTexts["热门歌手第 1 位 · 网易云"].waitForExistence(timeout: 5))
+        app.buttons["播放全部"].tap()
+        XCTAssertTrue(app.buttons["miniPlayer"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.segmentedControls.buttons["榜单"].tap()
+        XCTAssertTrue(app.staticTexts["听音室热歌榜"].waitForExistence(timeout: 5))
     }
 
     func testChartAndSettingsNavigation() {

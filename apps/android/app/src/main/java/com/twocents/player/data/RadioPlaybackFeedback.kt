@@ -4,12 +4,7 @@ fun classifySkip(
     positionMs: Long,
     durationMs: Long,
 ): RadioFeedbackType {
-    val progress = playbackProgress(positionMs, durationMs)
-    return if (positionMs <= 30_000L || progress != null && progress <= 0.25) {
-        RadioFeedbackType.STRONG_NEGATIVE
-    } else {
-        RadioFeedbackType.MILD_NEGATIVE
-    }
+    return RadioFeedbackType.MILD_NEGATIVE
 }
 
 fun classifyCompletion(

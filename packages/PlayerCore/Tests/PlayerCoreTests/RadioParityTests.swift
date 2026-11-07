@@ -4,7 +4,7 @@ import XCTest
 final class RadioParityTests: XCTestCase {
     private func fixture() throws -> [String: Any] {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return try Requests.json(Data(contentsOf: root.appendingPathComponent("contracts/fixtures/radio-parity.json")))
+        return try Requests.json(Data(contentsOf: root.appendingPathComponent("contracts/fixtures/radio-v2.json")))
     }
     func testFeedbackThresholdsAgainstAndroid() throws {
         for input in try fixture().objects("feedback") {

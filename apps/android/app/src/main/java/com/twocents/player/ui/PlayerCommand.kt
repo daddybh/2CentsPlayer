@@ -14,6 +14,13 @@ sealed interface PlayerCommand {
         val repeatQueue: Boolean = true,
     ) : PlayerCommand
 
+    /** Update upcoming items without reopening the stream that is already playing. */
+    data class UpdateQueue(
+        override val id: Long,
+        val queue: List<Track>,
+        val currentTrackId: String,
+    ) : PlayerCommand
+
     data class SetPlayWhenReady(
         override val id: Long,
         val playWhenReady: Boolean,

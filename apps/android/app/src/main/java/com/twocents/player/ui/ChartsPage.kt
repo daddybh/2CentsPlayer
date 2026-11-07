@@ -40,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.twocents.player.data.MusicChart
+import com.twocents.player.data.MusicArtist
 import com.twocents.player.data.MusicChartCategory
 import com.twocents.player.data.Track
 import com.twocents.player.ui.theme.AccentCoral
@@ -79,6 +81,8 @@ fun ChartsPage(
     onRefresh: () -> Unit,
     onCategorySelected: (MusicChartCategory) -> Unit,
     onChartSelected: (MusicChart) -> Unit,
+    onArtistSelected: (MusicArtist) -> Unit,
+    onDiscoverArtistsSelected: (Boolean) -> Unit,
     onRetryChartTracks: () -> Unit,
     onPlayAll: () -> Unit,
     onSelectTrack: (Track) -> Unit,
@@ -95,20 +99,35 @@ fun ChartsPage(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         ChartsTopBar(
-            isShowingDetail = state.selectedChart != null,
-            isRefreshing = state.isRefreshing,
+            isShowingDetail = state.selectedChart != null || state.selectedArtist != null,
+            isArtistDetail = state.selectedArtist != null,
+            isRefreshing = if (state.showArtists) state.isLoadingArtists else state.isRefreshing,
             onNavigateBack = onNavigateBack,
             onRefresh = onRefresh,
         )
 
-        if (state.selectedChart == null) {
-            ChartsCatalog(
-                state = state,
-                onRefresh = onRefresh,
-                onCategorySelected = onCategorySelected,
-                onChartSelected = onChartSelected,
-                modifier = Modifier.weight(1f),
-            )
+        if (state.selectedChart == null && state.selectedArtist == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                listOf(false to "榜单", true to "歌手").forEach { (artists, label) ->
+                    TextButton(onClick = { onDiscoverArtistsSelected(artists) }) {
+                        Text(label, color = if (state.showArtists == artists) AccentMint else TextSecondary,
+                            style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+            if (state.showArtists) {
+                ArtistsCatalog(state, onRefresh, onArtistSelected, Modifier.weight(1f))
+            } else {
+                ChartsCatalog(
+                    state = state,
+                    onRefresh = onRefresh,
+                    onCategorySelected = onCategorySelected,
+                    onChartSelected = onChartSelected,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else if (state.selectedArtist != null) {
+            ArtistDetail(state, currentTrackId, onRetryChartTracks, onPlayAll, onSelectTrack, onToggleFavorite, Modifier.weight(1f))
         } else {
             ChartDetail(
                 state = state,
@@ -126,6 +145,7 @@ fun ChartsPage(
 @Composable
 private fun ChartsTopBar(
     isShowingDetail: Boolean,
+    isArtistDetail: Boolean,
     isRefreshing: Boolean,
     onNavigateBack: () -> Unit,
     onRefresh: () -> Unit,
@@ -138,19 +158,19 @@ private fun ChartsTopBar(
         IconButton(onClick = onNavigateBack) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = if (isShowingDetail) "返回榜单列表" else "关闭排行榜",
+                contentDescription = if (isShowingDetail) "返回发现列表" else "返回听音室",
                 tint = TextSecondary,
             )
         }
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (isShowingDetail) "榜单详情" else "音乐排行榜",
+                text = if (isArtistDetail) "歌手详情" else if (isShowingDetail) "榜单详情" else "发现",
                 style = MaterialTheme.typography.titleLarge,
                 color = TextPrimary,
             )
             Text(
-                text = "网易云在线数据 · 按榜单更新周期同步",
+                text = "网易云在线数据",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextTertiary,
                 maxLines = 1,
@@ -178,7 +198,7 @@ private fun ChartsTopBar(
                     } else {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = "刷新在线榜单",
+                            contentDescription = "刷新发现列表",
                             tint = TextPrimary,
                         )
                     }
@@ -842,4 +862,81 @@ private fun ChartsMessageCard(
 private fun formatChartTrackDuration(durationMs: Long): String {
     val totalSeconds = durationMs.coerceAtLeast(0L) / 1_000L
     return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+}
+
+@Composable
+private fun ArtistsCatalog(
+    state: ChartsUiState,
+    onRefresh: () -> Unit,
+    onArtistSelected: (MusicArtist) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("热门歌手", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                Text("按受欢迎程度排序 · 网易云热门前 100 位", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+        }
+        if (state.isLoadingArtists) item {
+            ChartsMessageCard(Icons.Default.MusicNote, "正在载入歌手", "正在同步热门歌手排名。", showProgress = true)
+        }
+        state.artistsError?.let { error -> item {
+            ChartsMessageCard(Icons.Default.Refresh, "歌手列表加载失败", error, actionLabel = "重试", onAction = onRefresh)
+        } }
+        if (!state.isLoadingArtists && state.artistsError == null && state.artists.isEmpty()) item {
+            ChartsMessageCard(Icons.Default.MusicNote, "暂无歌手", "点击刷新后再试试。", actionLabel = "刷新", onAction = onRefresh)
+        }
+        items(state.artists, key = { it.id }) { artist ->
+            Surface(shape = ChartsCardShape, color = SurfaceSecondary) {
+                Row(Modifier.fillMaxWidth().clickable { onArtistSelected(artist) }.padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(artist.rank.toString().padStart(2, '0'), color = if (artist.rank <= 3) AccentMint else TextTertiary,
+                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(30.dp))
+                    ChartArtwork(artist.coverUrl, null, Modifier.size(60.dp), cornerRadius = 30)
+                    Text(artist.name, color = TextPrimary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextTertiary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistDetail(
+    state: ChartsUiState,
+    currentTrackId: String?,
+    onRetry: () -> Unit,
+    onPlayAll: () -> Unit,
+    onSelectTrack: (Track) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val artist = state.selectedArtist ?: return
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                ChartArtwork(artist.coverUrl, null, Modifier.size(100.dp), cornerRadius = 50)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(artist.name, style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                    Text(if (artist.rank > 0) "热门歌手第 ${artist.rank} 位 · 网易云" else "歌手 · 网易云", color = AccentMint, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("热门歌曲", color = TextPrimary, style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = onPlayAll, enabled = state.tracks.isNotEmpty()) { Text("播放全部") }
+            }
+        }
+        if (state.isLoadingTracks) item {
+            ChartsMessageCard(Icons.Default.MusicNote, "正在载入歌曲", "正在获取歌手热门歌曲。", showProgress = true)
+        }
+        state.tracksErrorMessage?.let { error -> item {
+            ChartsMessageCard(Icons.Default.Refresh, "歌曲加载失败", error, actionLabel = "重试", onAction = onRetry)
+        } }
+        itemsIndexed(state.tracks, key = { _, track -> track.id }) { index, track ->
+            ChartTrackRow(index + 1, track, track.id == currentTrackId, { onSelectTrack(track) }, { onToggleFavorite(track) })
+        }
+    }
 }

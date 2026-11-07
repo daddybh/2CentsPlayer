@@ -163,29 +163,28 @@ class KuwoSearchRepository(
         val rawId = track.sourceTrackId()
         if (rawId.isBlank()) return null
 
-        val query = "user=0&corp=kuwo&source=kwplayer_ar_5.1.0.0_B_jiakong_vh.apk&p2p=1&type=convert_url2&sig=0&format=mp3&rid=$rawId"
-        val request = Request.Builder()
-            .url("$PLAYBACK_URL?f=kuwo&q=${KuwoCrypto.encryptQuery(query)}")
-            .addHeader("User-Agent", MOBILE_USER_AGENT)
-            .get()
-            .build()
-
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-
-            val body = response.body?.string().orEmpty()
-            if (body.isBlank()) return null
-
-            val urlMatch = playbackUrlPattern.matcher(body)
-            if (!urlMatch.find()) return null
-
-            val resolvedUrl = urlMatch.group(1).orEmpty()
-            if (resolvedUrl.isBlank()) return null
-
-            return track.withCanonicalIdentity().copy(
-                audioUrl = resolvedUrl,
-            )
+        for (format in PREFERRED_KUWO_FORMATS) {
+            val query = "user=0&corp=kuwo&source=kwplayer_ar_5.1.0.0_B_jiakong_vh.apk&p2p=1&type=convert_url2&sig=0&$format&rid=$rawId"
+            val result = runCatching {
+                val request = Request.Builder()
+                    .url(PLAYBACK_URL.toHttpUrlOrNull()!!.newBuilder()
+                        .addQueryParameter("f", "kuwo")
+                        .addQueryParameter("q", KuwoCrypto.encryptQuery(query)).build())
+                    .addHeader("User-Agent", MOBILE_USER_AGENT)
+                    .get().build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    val body = response.body?.string().orEmpty()
+                    val urlMatch = playbackUrlPattern.matcher(body)
+                    if (!urlMatch.find()) return@use null
+                    val url = urlMatch.group(1).orEmpty().trim()
+                    if (url.toHttpUrlOrNull() == null) return@use null
+                    track.withCanonicalIdentity().copy(audioUrl = url)
+                }
+            }.getOrNull()
+            if (result != null) return result
         }
+        return null
     }
 
     private fun scoreTrackMatch(

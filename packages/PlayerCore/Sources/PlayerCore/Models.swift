@@ -185,3 +185,49 @@ public struct LibrarySnapshot: Codable, Sendable {
     public var radio: RadioPersistence? = nil
     public init() {}
 }
+
+/// Ordered by the provider's popular-artist ranking, not catalog size.
+public struct MusicArtist: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let coverUrl: String
+    public let rank: Int
+
+    public init(id: String, name: String, coverUrl: String, rank: Int) {
+        self.id = id; self.name = name; self.coverUrl = coverUrl; self.rank = rank
+    }
+}
+
+/// Metadata from the selected audio track; kept separate from persisted catalog records.
+public struct AudioQualityInfo: Equatable, Sendable {
+    public let codec: String
+    public let bitRate: Int
+    public let sampleRate: Int
+    public let bitDepth: Int
+    public let estimatedBitRate: Bool
+
+    public init(codec: String, bitRate: Int = 0, sampleRate: Int = 0, bitDepth: Int = 0, estimatedBitRate: Bool = false) {
+        self.codec = codec
+        self.bitRate = max(0, bitRate); self.sampleRate = max(0, sampleRate); self.bitDepth = max(0, bitDepth)
+        self.estimatedBitRate = estimatedBitRate
+    }
+
+    public var summary: String {
+        let lossless = ["FLAC", "ALAC", "PCM"].contains(codec)
+        var parts: [String] = []
+        if lossless { parts.append("无损") }
+        else if codec == "MP3", bitRate > 0 {
+            parts.append(bitRate >= 256_000 ? "高音质" : bitRate >= 160_000 ? "较高音质" : "标准音质")
+        }
+        parts.append(codec)
+        if !lossless && bitRate > 0 { parts.append("\(estimatedBitRate ? "约 " : "")\((bitRate + 500) / 1000) kbps") }
+        var resolution: [String] = []
+        if lossless && bitDepth > 0 { resolution.append("\(bitDepth)-bit") }
+        if sampleRate > 0 {
+            let rate = sampleRate % 1000 == 0 ? String(sampleRate / 1000) : String(Double(sampleRate) / 1000)
+            resolution.append("\(rate) kHz")
+        }
+        if !resolution.isEmpty { parts.append(resolution.joined(separator: " / ")) }
+        return parts.joined(separator: " · ")
+    }
+}

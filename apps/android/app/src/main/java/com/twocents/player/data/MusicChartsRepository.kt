@@ -33,6 +33,8 @@ data class MusicChart(
     val previewTracks: List<MusicChartPreviewTrack>,
 )
 
+data class MusicArtist(val id: Long, val name: String, val coverUrl: String, val rank: Int)
+
 class MusicChartsRepository(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -40,6 +42,54 @@ class MusicChartsRepository(
         .callTimeout(18, TimeUnit.SECONDS)
         .build(),
 ) {
+    fun fetchPopularArtists(): List<MusicArtist> = parsePopularArtists(
+        executeJson("https://music.163.com/api/artist/top?limit=100&offset=0"),
+    )
+
+    fun searchArtists(keyword: String): List<MusicArtist> {
+        if (keyword.isBlank()) return emptyList()
+        val request = Request.Builder()
+            .url("https://music.163.com/api/cloudsearch/pc")
+            .header("Referer", "https://music.163.com/")
+            .post(okhttp3.FormBody.Builder().add("s", keyword.trim()).add("type", "100")
+                .add("limit", "5").add("offset", "0").build())
+            .build()
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("歌手搜索失败: HTTP ${response.code}")
+            val result = JSONObject(response.body?.string().orEmpty()).optJSONObject("result")
+            if (result?.optJSONArray("artists") == null) emptyList()
+            else parsePopularArtists(result).map { it.copy(rank = 0) }
+        }
+    }
+
+    fun fetchArtistTracks(artistId: Long): List<Track> {
+        require(artistId > 0L) { "歌手 ID 无效" }
+        val root = executeJson("https://music.163.com/api/artist/$artistId")
+        val songs = root.optJSONArray("hotSongs") ?: throw IOException("歌手歌曲返回不完整")
+        return buildList {
+            for (index in 0 until songs.length()) {
+                val song = songs.optJSONObject(index) ?: continue
+                val id = song.optLong("id")
+                val title = song.optString("name").trim()
+                if (id <= 0 || title.isBlank()) continue
+                val artistJson = song.optJSONArray("ar") ?: song.optJSONArray("artists")
+                val names = buildList {
+                    if (artistJson != null) for (i in 0 until artistJson.length()) {
+                        artistJson.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    }
+                }
+                val album = song.optJSONObject("al") ?: song.optJSONObject("album")
+                add(Track(
+                    id = "netease:$id", source = TrackSource.NETEASE, sourceId = id.toString(),
+                    title = title, artist = names.joinToString(", ").ifBlank { "未知艺术家" },
+                    album = album?.optString("name").orEmpty(),
+                    coverUrl = album?.optString("picUrl").orEmpty().toSecureUrl(),
+                    durationMs = song.optLong("dt", song.optLong("duration")).coerceAtLeast(0L),
+                ).withCanonicalIdentity())
+            }
+        }
+    }
+
     fun fetchCharts(): List<MusicChart> {
         val root = executeJson("https://music.163.com/api/toplist/detail")
         val charts = root.optJSONArray("list") ?: return emptyList()
@@ -158,6 +208,23 @@ class MusicChartsRepository(
     }
 
     companion object {
+        // Preserve the provider's popularity ranking; musicSize is not popularity.
+        internal fun parsePopularArtists(root: JSONObject): List<MusicArtist> {
+            val artists = root.optJSONArray("artists") ?: throw IOException("歌手列表返回不完整")
+            val seen = mutableSetOf<Long>()
+            return buildList {
+                for (index in 0 until artists.length()) {
+                    val item = artists.optJSONObject(index) ?: continue
+                    val id = item.optLong("id")
+                    val name = item.optString("name").trim()
+                    if (id <= 0 || name.isBlank() || !seen.add(id)) continue
+                    val cover = item.optString("img1v1Url").takeUnless { it.isBlank() || it == "null" }
+                        ?: item.optString("picUrl").takeUnless { it == "null" }.orEmpty()
+                    add(MusicArtist(id, name, cover.toSecureUrl(), index + 1))
+                }
+            }
+        }
+
         const val DEFAULT_TRACK_LIMIT = 50
         const val MAX_TRACK_LIMIT = 100
 

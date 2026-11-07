@@ -13,6 +13,21 @@ import org.junit.Before
 import org.junit.Test
 
 class MusicChartsRepositoryTest {
+    @org.junit.Test
+    fun popularArtistsPreserveProviderRankAndFilterInvalidDuplicates() {
+        val root = org.json.JSONObject("""{"artists":[{"id":9,"name":" First ","musicSize":1},{"id":2,"name":"Second","musicSize":999},{"id":0,"name":"Invalid"},{"id":9,"name":"Duplicate"},{"id":7,"name":"Third","picUrl":"http://example.com/7.jpg"}]}""")
+        val artists = MusicChartsRepository.parsePopularArtists(root)
+        org.junit.Assert.assertEquals(listOf(9L, 2L, 7L), artists.map { it.id })
+        org.junit.Assert.assertEquals(listOf(1, 2, 5), artists.map { it.rank })
+        org.junit.Assert.assertEquals("First", artists.first().name)
+        org.junit.Assert.assertEquals("https://example.com/7.jpg", artists.last().coverUrl)
+    }
+
+    @org.junit.Test(expected = java.io.IOException::class)
+    fun malformedArtistResponseFails() {
+        MusicChartsRepository.parsePopularArtists(org.json.JSONObject("{}"))
+    }
+
     private lateinit var server: MockWebServer
     private lateinit var repository: MusicChartsRepository
 

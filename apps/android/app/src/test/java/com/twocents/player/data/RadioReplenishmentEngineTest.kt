@@ -661,6 +661,39 @@ class RadioReplenishmentEngineTest {
         assertEquals(1, fastSource.callCount)
     }
 
+    @Test
+    fun fastStartAvoidsWaitingForAiButKeepsAiForLaterRefills() {
+        val local = AiSuggestedTrack("local", "Local Artist", resolvedTrack = track("local", "Local Artist"))
+        val ai = AiSuggestedTrack("ai-pick", "AI Artist", resolvedTrack = track("ai-pick", "AI Artist"))
+        val fastSource = FakeRadioCandidateSource(responses = listOf(listOf(local)))
+        val aiSource = FakeRadioCandidateSource(responses = listOf(listOf(ai)))
+        val engine = RadioReplenishmentEngine(aiSource, FakeRadioTrackLookup(emptyMap()), fastSource, aiFirst = true)
+        val settings = AiServiceConfig(endpoint = "https://api.example", model = "m", accessKey = "k")
+        val favorites = listOf(track("favorite", "Favorite Artist"))
+        val first = runBlocking { engine.replenish(settings, favorites, RadioHistorySnapshot(), RadioSessionState(80L), minimumRequiredAppend = 1, preferFastStart = true) }
+        assertEquals(listOf("local"), first.appendedRecommendations.map { it.track.id })
+        assertEquals(0, aiSource.callCount)
+        val later = runBlocking { engine.replenish(settings, favorites, RadioHistorySnapshot(), first.updatedSession, minimumRequiredAppend = 1) }
+        assertEquals(listOf("ai-pick"), later.appendedRecommendations.map { it.track.id })
+        assertEquals(1, aiSource.callCount)
+    }
+
+    @Test
+    fun fastStartFallsBackToAiWhenSimilarCandidatesAreEmpty() {
+        val ai = AiSuggestedTrack("ai-pick", "AI Artist", resolvedTrack = track("ai-pick", "AI Artist"))
+        val fastSource = FakeRadioCandidateSource(responses = listOf(emptyList()))
+        val aiSource = FakeRadioCandidateSource(responses = listOf(listOf(ai)))
+        val engine = RadioReplenishmentEngine(aiSource, FakeRadioTrackLookup(emptyMap()), fastSource, aiFirst = true)
+        val result = runBlocking { engine.replenish(
+            AiServiceConfig(endpoint = "https://api.example", model = "m", accessKey = "k"),
+            listOf(track("favorite", "Favorite Artist")), RadioHistorySnapshot(), RadioSessionState(81L),
+            minimumRequiredAppend = 1, preferFastStart = true,
+        ) }
+        assertEquals(listOf("ai-pick"), result.appendedRecommendations.map { it.track.id })
+        assertEquals(1, aiSource.callCount)
+        assertEquals(1, fastSource.callCount)
+    }
+
     private fun suggestedTrack(
         title: String,
         artist: String,
@@ -721,8 +754,8 @@ class RadioReplenishmentEngineTest {
         private val matchedTracks: Map<String, Track>,
         private val resolvedTracks: Map<String, Track> = emptyMap(),
     ) : RadioTrackLookup {
-        val matchedTitles = mutableListOf<String>()
-        val resolveRequests = mutableListOf<List<String>>()
+        val matchedTitles = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val resolveRequests = java.util.Collections.synchronizedList(mutableListOf<List<String>>())
 
         override suspend fun findBestMatchTrack(
             title: String,

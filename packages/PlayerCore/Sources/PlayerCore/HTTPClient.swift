@@ -28,7 +28,11 @@ public final class HTTPClient: HTTPTransport, @unchecked Sendable {
 enum Requests {
     static func make(_ url: String, query: [String: String] = [:], form: [String: String]? = nil) throws -> URLRequest {
         guard var components = URLComponents(string: url) else { throw PlayerError.message("无效的服务地址") }
-        if !query.isEmpty { components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
+        if !query.isEmpty {
+            components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // Query endpoints decode '+' as a space; preserve literal Base64 plus signs.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let url = components.url else { throw PlayerError.message("无效的服务地址") }
         var request = URLRequest(url: url)
         request.setValue("Mozilla/5.0 AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")

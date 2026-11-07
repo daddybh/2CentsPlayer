@@ -7,9 +7,9 @@ import org.junit.Test
 
 class RadioPlaybackFeedbackTest {
     @Test
-    fun classifySkip_returnsStrongNegativeForVeryEarlySkip() {
+    fun classifySkip_returnsMildNegativeEvenForEarlySkip() {
         assertEquals(
-            RadioFeedbackType.STRONG_NEGATIVE,
+            RadioFeedbackType.MILD_NEGATIVE,
             classifySkip(positionMs = 25_000L, durationMs = 240_000L),
         )
     }

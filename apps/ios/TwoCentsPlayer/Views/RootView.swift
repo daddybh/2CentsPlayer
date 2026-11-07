@@ -30,6 +30,14 @@ struct RootView: View {
     private func page<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
             content()
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("设置", systemImage: "slider.horizontal.3") { destination = .settings }
+                    }
+                }
+                .toolbarBackground(RoomTheme.background, for: .navigationBar, .tabBar)
+                .navigationBarTitleDisplayMode(.large)
+        }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 0) {
                         if let notice = player.radio.feedbackNotice {
@@ -49,14 +57,6 @@ struct RootView: View {
                         if player.current != nil { MiniPlayer(open: { destination = .player }) }
                     }
                 }
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("设置", systemImage: "slider.horizontal.3") { destination = .settings }
-                    }
-                }
-                .toolbarBackground(RoomTheme.background, for: .navigationBar, .tabBar)
-                .navigationBarTitleDisplayMode(.large)
-        }
     }
 }
 

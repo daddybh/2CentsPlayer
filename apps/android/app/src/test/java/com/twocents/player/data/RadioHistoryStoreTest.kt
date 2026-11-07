@@ -10,6 +10,32 @@ import org.junit.Test
 
 class RadioHistoryStoreTest {
     @Test
+    fun ordinarySkipsOnlyAffectArtistAfterDifferentSongs() {
+        val now = 1_000_000_000_000L
+        val store = RadioHistoryStore(FakeSharedPreferences(mutableMapOf())) { now }
+        fun skip(id: String) = store.recordTasteFeedback(RadioFeedbackEvent(
+            id, "artist", RadioFeedbackType.MILD_NEGATIVE, now, id, "artist"))
+        skip("one")
+        skip("one")
+        assertTrue(store.loadSnapshot().tasteProfile.artists.none { it.negativeScore > 0 })
+        skip("two")
+        assertTrue(store.loadSnapshot().tasteProfile.artists.none { it.negativeScore > 0 })
+        skip("three")
+        assertEquals(1, store.loadSnapshot().tasteProfile.artists.single().negativeScore)
+    }
+
+    @Test
+    fun negativeArtistSurvivesPositiveCapacityPressure() {
+        val now = 1_000_000_000_000L
+        val store = RadioHistoryStore(FakeSharedPreferences(mutableMapOf())) { now }
+        store.recordTasteFeedback(RadioFeedbackEvent("bad", "bad", RadioFeedbackType.STRONG_NEGATIVE, now, "bad", "bad"))
+        repeat(100) { i -> store.recordTasteFeedback(RadioFeedbackEvent(
+            "t$i", "a$i", RadioFeedbackType.STRONG_POSITIVE, now, "t$i", "a$i")) }
+        assertTrue(store.loadSnapshot().tasteProfile.artists.any { it.key == "bad" && it.negativeScore > 0 })
+        assertTrue(store.loadSnapshot().tasteProfile.tracks.any { it.title == "bad" && !it.positive })
+    }
+
+    @Test
     fun loadSnapshot_keepsNewestEventsAndPrunesExpiredOnes() {
         val nowMs = 1_000_000_000_000L
         val eventsJson = JSONArray().apply {
@@ -70,7 +96,7 @@ class RadioHistoryStoreTest {
         val snapshot = store.loadSnapshot(nowMs)
 
         assertEquals(setOf("t-1", "t-3"), snapshot.positiveTrackIds)
-        assertEquals(setOf("t-2", "t-4", "t-5"), snapshot.negativeTrackIds)
+        assertEquals(setOf("t-2", "t-5"), snapshot.negativeTrackIds)
         assertEquals(setOf("a-1", "a-3"), snapshot.positiveArtistKeys)
         assertTrue(snapshot.negativeArtistKeys.isEmpty())
         assertTrue(snapshot.recentTrackIds.contains("t-5"))
@@ -214,7 +240,7 @@ class RadioHistoryStoreTest {
         )
         assertTrue("target" in snapshot.positiveTrackIds)
         assertFalse("target" in snapshot.negativeTrackIds)
-        assertTrue("other" in snapshot.negativeTrackIds)
+        assertFalse("other" in snapshot.negativeTrackIds)
     }
 
     @Test
@@ -292,11 +318,11 @@ class RadioHistoryStoreTest {
     fun artistFeedback_mildSkipsNeedMoreEvidenceAndExpire() {
         var now = 1_000_000_000_000L
         val store = RadioHistoryStore(FakeSharedPreferences()) { now }
-        for (i in 1..3) {
+        for (i in 1..2) {
             store.recordEvent(RadioFeedbackEvent("t$i", "artist", RadioFeedbackType.MILD_NEGATIVE, now))
         }
         assertTrue(store.loadSnapshot().negativeArtistKeys.isEmpty())
-        store.recordEvent(RadioFeedbackEvent("t4", "artist", RadioFeedbackType.MILD_NEGATIVE, now))
+        store.recordEvent(RadioFeedbackEvent("t3", "artist", RadioFeedbackType.MILD_NEGATIVE, now))
         assertTrue("artist" in store.loadSnapshot().negativeArtistKeys)
         now += RadioHistoryStore.MILD_NEGATIVE_EFFECTIVE_AGE_MS + 1L
         assertTrue(store.loadSnapshot().negativeArtistKeys.isEmpty())

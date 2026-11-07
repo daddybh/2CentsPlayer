@@ -106,7 +106,7 @@ fun TasteProfile.toPromptLines(
         .take(maxTracks)
 
     return buildString {
-        appendLine("【长期口味画像】（基于该用户历史全部行为累计得出，越用越准）")
+        appendLine("【长期口味画像】（基于保留的历史行为摘要，历史偏好不代表本次意图）")
         if (likedArtists.isNotEmpty()) {
             appendLine("偏爱的歌手：")
             likedArtists.forEach { artist ->
@@ -187,6 +187,7 @@ data class RadioWaveTargets(
 
 data class RadioSessionState(
     val sessionId: Long,
+    val startedAtMs: Long = System.currentTimeMillis(),
     val queuedRecommendations: List<AiRecommendedTrack> = emptyList(),
     val playedTrackIds: Set<String> = emptySet(),
     val skippedTrackIds: Set<String> = emptySet(),

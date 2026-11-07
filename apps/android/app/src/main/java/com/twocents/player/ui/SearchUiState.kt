@@ -14,5 +14,6 @@ data class SearchUiState(
     val nextOffset: Int = 0,
     val nextNeteaseOffset: Int = 0,
     val nextKuwoOffset: Int = 0,
+    val artists: List<com.twocents.player.data.MusicArtist> = emptyList(),
     val results: List<Track> = emptyList(),
 )

@@ -137,6 +137,7 @@ public struct RadioSession: Codable, Sendable {
     public var skippedTrackIds: Set<String> = []
     public var unavailableTrackIds: Set<String> = []
     public var favoritedTrackIds: Set<String> = []
+    public var startedAtMs: Int64 = RadioClock.nowMs
     public var boundaryState: RadioBoundary = .balanced
     public var statusLabel = "探索中"
     public var isLoadingMore = false
@@ -159,7 +160,7 @@ public struct RadioSession: Codable, Sendable {
 public struct RadioRequest: Sendable {
     public var boundaryState: RadioBoundary
     public var waveTargets: RadioWaveTargets
-    public var rawCandidateLimit = 12
+    public var rawCandidateLimit = 16
     public var favoriteSeeds: [Track]
     public var positiveTrackIds: Set<String>
     public var negativeTrackIds: Set<String>
@@ -169,11 +170,12 @@ public struct RadioRequest: Sendable {
     public var negativeArtistKeys: Set<String>
     public var avoidTrackKeys: Set<String>
     public var tasteProfile: TasteProfile
+    public var sessionFeedback: [RadioFeedbackEvent] = []
 }
 
 public enum RadioFeedback {
     public static func skip(positionMs: Int, durationMs: Int) -> RadioFeedbackType {
-        positionMs <= 30_000 || (durationMs > 0 && Double(max(0, positionMs)) / Double(durationMs) <= 0.25) ? .strongNegative : .mildNegative
+        .mildNegative
     }
     public static func completion(positionMs: Int, durationMs: Int) -> RadioFeedbackType? {
         positionMs >= 120_000 || (durationMs >= 90_000 && Double(max(0, positionMs)) / Double(durationMs) >= 0.70) ? .positive : nil

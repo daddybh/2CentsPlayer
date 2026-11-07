@@ -242,24 +242,16 @@ class NeteaseSearchRepository(
         }
 
         val officialStart = System.currentTimeMillis()
-        val officialPlaybackDetails = runCatching {
-            resolveOfficialPlaybackDetails(trackIds)
-        }.getOrDefault(emptyMap())
-        val officialMs = System.currentTimeMillis() - officialStart
-        val acceptedOfficialPlaybackDetails = officialPlaybackDetails.filter { (trackId, details) ->
-            isAcceptablePlaybackDetails(
-                details = details,
-                catalogDurationMs = catalogDurationById[trackId] ?: 0L,
-            )
+        val acceptedOfficialPlaybackDetails = mutableMapOf<String, PlaybackDetails>()
+        for (level in PREFERRED_PLAYBACK_LEVELS) {
+            val pendingIds = trackIds.filterNot(acceptedOfficialPlaybackDetails::containsKey)
+            if (pendingIds.isEmpty()) break
+            val details = try { resolveOfficialPlaybackDetails(pendingIds, level) } catch (_: Exception) { break }
+            acceptedOfficialPlaybackDetails.putAll(details.filter { (id, value) ->
+                id in pendingIds && isAcceptablePlaybackDetails(value, catalogDurationById[id] ?: 0L)
+            })
         }
-        val officialPreviewCount = officialPlaybackDetails.count { it.value.isPreviewOnly }
-        val officialRejectedCount = officialPlaybackDetails.size -
-            acceptedOfficialPlaybackDetails.size -
-            officialPreviewCount
-        logger.debug(
-            "    Netease官方: ${acceptedOfficialPlaybackDetails.size}/${trackIds.size} 完整, " +
-                "$officialPreviewCount 试听, $officialRejectedCount 时长异常 (${officialMs}ms)",
-        )
+        logger.debug("    Netease官方: ${acceptedOfficialPlaybackDetails.size}/${trackIds.size} 完整 (${System.currentTimeMillis() - officialStart}ms)")
 
         val fallbackTrackIds = trackIds.filter { trackId ->
             trackId !in acceptedOfficialPlaybackDetails
@@ -293,7 +285,7 @@ class NeteaseSearchRepository(
         }
     }
 
-    private fun resolveOfficialPlaybackDetails(trackIds: List<String>): Map<String, PlaybackDetails> {
+    private fun resolveOfficialPlaybackDetails(trackIds: List<String>, level: String): Map<String, PlaybackDetails> {
         if (trackIds.isEmpty()) return emptyMap()
 
         val payloadJson = JSONObject().apply {
@@ -305,7 +297,7 @@ class NeteaseSearchRepository(
                     }
                 },
             )
-            put("level", OFFICIAL_PLAYBACK_LEVEL)
+            put("level", level)
             put("encodeType", "flac")
             put("header", buildOfficialPlaybackHeader())
         }.toString()
@@ -425,32 +417,13 @@ class NeteaseSearchRepository(
         trackId: String,
         catalogDurationMs: Long,
     ): PlaybackDetails? {
-        val cunyuDetails = resolveCunyuPlaybackDetails(trackId)
-        if (
-            cunyuDetails != null &&
-            isAcceptablePlaybackDetails(cunyuDetails, catalogDurationMs)
-        ) {
-            return cunyuDetails
+        for (level in PREFERRED_PLAYBACK_LEVELS) {
+            val details = try { resolveCunyuPlaybackDetails(trackId, level) } catch (_: Exception) { break }
+            if (details != null && isAcceptablePlaybackDetails(details, catalogDurationMs)) return details
         }
-        if (cunyuDetails != null) {
-            logger.debug(
-                "    音源拒绝: track=$trackId, provider=cunyu, " +
-                    "catalog=${catalogDurationMs}ms, resolved=${cunyuDetails.durationMs}ms",
-            )
-        }
-
-        val cggDetails = resolveCggPlaybackDetails(trackId)
-        if (
-            cggDetails != null &&
-            isAcceptablePlaybackDetails(cggDetails, catalogDurationMs)
-        ) {
-            return cggDetails
-        }
-        if (cggDetails != null) {
-            logger.debug(
-                "    音源拒绝: track=$trackId, provider=cgg, " +
-                    "catalog=${catalogDurationMs}ms, resolved=${cggDetails.durationMs}ms",
-            )
+        for (level in PREFERRED_PLAYBACK_LEVELS) {
+            val details = try { resolveCggPlaybackDetails(trackId, level) } catch (_: Exception) { break }
+            if (details != null && isAcceptablePlaybackDetails(details, catalogDurationMs)) return details
         }
         return null
     }
@@ -466,69 +439,66 @@ class NeteaseSearchRepository(
             )
     }
 
-    private fun resolveCunyuPlaybackDetails(trackId: String): PlaybackDetails? {
-        return runCatching {
-            val request = Request.Builder()
-                .url("https://www.cunyuapi.top/163music_play?id=$trackId&quality=standard")
-                .addHeader("User-Agent", NETEASE_WEB_USER_AGENT)
-                .addHeader("Referer", "https://music.163.com/")
-                .get()
-                .build()
+    private fun resolveCunyuPlaybackDetails(trackId: String, level: String): PlaybackDetails? {
+        val request = Request.Builder()
+            .url("https://www.cunyuapi.top/163music_play?id=$trackId&quality=$level")
+            .addHeader("User-Agent", NETEASE_WEB_USER_AGENT)
+            .addHeader("Referer", "https://music.163.com/")
+            .get()
+            .build()
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("音源服务暂时不可用")
 
-                val body = response.body?.string().orEmpty()
-                if (body.isBlank()) return@use null
+            val body = response.body?.string().orEmpty()
+            if (body.isBlank()) return@use null
 
-                val root = runCatching { JSONObject(body) }.getOrNull()
-                if (root == null) return@use null
+            val root = runCatching { JSONObject(body) }.getOrNull()
+            if (root == null) return@use null
+            if (root.optString("error").contains("api_token")) throw IOException("音源服务需要认证")
 
-                val resolvedUrl = root.optString("song_file_url").orEmpty()
-                if (resolvedUrl.isBlank()) return@use null
+            val resolvedUrl = root.optString("song_file_url").orEmpty()
+            if (resolvedUrl.isBlank()) return@use null
 
-                PlaybackDetails(
-                    audioUrl = resolvedUrl.replace("http://", "https://"),
-                    durationMs = extractDurationMsFromLyric(root.optString("lyric")),
-                    isPreviewOnly = false,
-                    provider = "cunyu",
-                )
-            }
-        }.getOrNull()
+            PlaybackDetails(
+                audioUrl = resolvedUrl.replace("http://", "https://"),
+                durationMs = extractDurationMsFromLyric(root.optString("lyric")),
+                isPreviewOnly = false,
+                provider = "cunyu",
+            )
+        }
     }
 
-    private fun resolveCggPlaybackDetails(trackId: String): PlaybackDetails? {
-        return runCatching {
-            val request = Request.Builder()
-                .url("https://api-v2.cenguigui.cn/api/netease/music_v1.php?id=$trackId&type=json&level=standard")
-                .addHeader("User-Agent", NETEASE_WEB_USER_AGENT)
-                .addHeader("Referer", "https://music.163.com/")
-                .get()
-                .build()
+    private fun resolveCggPlaybackDetails(trackId: String, level: String): PlaybackDetails? {
+        val request = Request.Builder()
+            .url("https://api-v2.cenguigui.cn/api/netease/music_v1.php?id=$trackId&type=json&level=$level")
+            .addHeader("User-Agent", NETEASE_WEB_USER_AGENT)
+            .addHeader("Referer", "https://music.163.com/")
+            .get()
+            .build()
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("音源服务暂时不可用")
 
-                val body = response.body?.string().orEmpty()
-                if (body.isBlank()) return@use null
+            val body = response.body?.string().orEmpty()
+            if (body.isBlank()) return@use null
 
-                val root = runCatching { JSONObject(body) }.getOrNull()
-                if (root == null) return@use null
+            val root = runCatching { JSONObject(body) }.getOrNull()
+            if (root == null) return@use null
 
-                val data = root.optJSONObject("data")
-                if (data == null) return@use null
+            val data = root.optJSONObject("data")
+            if (data == null) return@use null
 
-                val resolvedUrl = data.optString("url").orEmpty()
-                if (resolvedUrl.isBlank()) return@use null
+            val resolvedUrl = data.optString("url").orEmpty()
+            if (resolvedUrl.isBlank()) return@use null
 
-                PlaybackDetails(
-                    audioUrl = resolvedUrl.replace("http://", "https://"),
-                    durationMs = parseClockDurationMs(data.optString("duration")),
-                    isPreviewOnly = false,
-                    provider = "cgg",
-                )
-            }
-        }.getOrNull()
+            PlaybackDetails(
+                audioUrl = resolvedUrl.replace("http://", "https://"),
+                durationMs = parseClockDurationMs(data.optString("duration")),
+                isPreviewOnly = false,
+                provider = "cgg",
+            )
+        }
     }
 
     private fun extractDurationMsFromLyric(lyric: String): Long {
@@ -568,7 +538,6 @@ class NeteaseSearchRepository(
 
     private companion object {
         const val MATCH_LIMIT = 8
-        const val OFFICIAL_PLAYBACK_LEVEL = "standard"
         const val OFFICIAL_PLAYBACK_URL = "https://interface3.music.163.com/eapi/song/enhance/player/url/v1"
         const val NETEASE_EAPI_DEVICE_ID = "pyncm!"
         const val NETEASE_WEB_USER_AGENT =

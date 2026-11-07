@@ -34,6 +34,35 @@ class KuwoSearchRepositoryTest {
     }
 
     @Test
+    fun liveLosslessKuwoStream() {
+        org.junit.Assume.assumeTrue(System.getenv("RUN_LIVE_MUSIC_TESTS") == "1")
+        val track = Track(id = "kuwo:23542423", source = TrackSource.KUWO, sourceId = "23542423",
+            title = "蓝莲花", artist = "许巍", durationMs = 270524)
+        val resolved = KuwoSearchRepository().resolvePlayableTracks(listOf(track)).single()
+        val request = okhttp3.Request.Builder().url(resolved.audioUrl).header("Range", "bytes=0-3").build()
+        OkHttpClient().newCall(request).execute().use { response ->
+            assertEquals(206, response.code)
+            assertEquals("fLaC", response.body!!.string())
+        }
+    }
+
+    @Test
+    fun highQualityFallsBackTo320ThenStandard() {
+        val prefix = "user=0&corp=kuwo&source=kwplayer_ar_5.1.0.0_B_jiakong_vh.apk&p2p=1&type=convert_url2&sig=0&"
+        val queries = listOf("format=flac&br=2000kflac", "format=mp3&br=320kmp3", "format=mp3").map {
+            KuwoCrypto.encryptQuery(prefix + it + "&rid=228908")
+        }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setBody(
+                if (request.requestUrl?.queryParameter("q") == queries.last()) "url=http://example.com/full.mp3\r\n" else "result=unavailable",
+            )
+        }
+        val track = Track(id = "kuwo:228908", source = TrackSource.KUWO, sourceId = "228908", title = "Song", artist = "Artist")
+        assertEquals("http://example.com/full.mp3", repository.resolvePlayableTracks(listOf(track)).single().audioUrl)
+        assertEquals(queries, List(3) { server.takeRequest().requestUrl?.queryParameter("q") })
+    }
+
+    @Test
     fun resolvePlayableTracks_preservesOfficialHttpStreamUrl() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -67,6 +96,9 @@ class KuwoSearchRepositoryTest {
         ).single()
 
         assertEquals("http://kuwo.example/audio.mp3", resolvedTrack.audioUrl)
+        assertEquals(1, server.requestCount)
+        val query = "user=0&corp=kuwo&source=kwplayer_ar_5.1.0.0_B_jiakong_vh.apk&p2p=1&type=convert_url2&sig=0&format=flac&br=2000kflac&rid=228908"
+        assertEquals(KuwoCrypto.encryptQuery(query), server.takeRequest().requestUrl?.queryParameter("q"))
     }
 
     private class HostRewriteInterceptor(

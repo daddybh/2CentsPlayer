@@ -9,6 +9,14 @@ final class PlayerStoreTests: XCTestCase {
         LibraryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("TwoCentsTests-\(UUID())/library.json"))
     }
 
+    func testSearchShowsOnlyOneExactArtist() async {
+        let model = SearchModel()
+        await model.search("2Cents Studio", music: PreviewMusicService())
+        XCTAssertEqual(model.artist?.name, "2Cents Studio")
+        await model.search("2Cents", music: PreviewMusicService())
+        XCTAssertNil(model.artist)
+    }
+
     func testLibraryRestoresFavoritesAndPausedQueueWithoutExpiringURLs() throws {
         let storage = storage()
         defer { try? FileManager.default.removeItem(at: storage.url.deletingLastPathComponent()) }
@@ -57,6 +65,29 @@ final class PlayerStoreTests: XCTestCase {
         XCTAssertEqual((engine.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent, "twocents-test-2.wav")
         XCTAssertFalse(store.wantsPlayback)
         XCTAssertFalse(store.isPlaying)
+    }
+
+    func testSourceFailureRetriesThenAdvancesWithoutNegativeFeedback() async throws {
+        let storage = storage()
+        defer { try? FileManager.default.removeItem(at: storage.url.deletingLastPathComponent()) }
+        let music = ControlledMusic(), engine = AVPlayer()
+        let store = PlayerStore(music: music, storage: storage, player: engine, systemIntegration: false)
+        let one = Track(sourceId: "1", title: "One", artist: "Artist", durationMs: 30000)
+        let two = Track(sourceId: "2", title: "Two", artist: "Artist", durationMs: 30000)
+        store.play([one, two], startingAt: one)
+        try await music.waitForRequest("1"); try await music.complete("1")
+        for _ in 0..<100 where engine.currentItem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let first = try XCTUnwrap(engine.currentItem)
+        NotificationCenter.default.post(name: .AVPlayerItemFailedToPlayToEndTime, object: first)
+        try await music.waitForRequest("1"); try await music.complete("1")
+        for _ in 0..<100 where engine.currentItem == nil || engine.currentItem === first { try await Task.sleep(for: .milliseconds(10)) }
+        NotificationCenter.default.post(name: .AVPlayerItemFailedToPlayToEndTime, object: try XCTUnwrap(engine.currentItem))
+        try await music.waitForRequest("2"); try await music.complete("2")
+        for _ in 0..<100 where engine.currentItem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(store.current?.id, two.id)
+        XCTAssertTrue(store.wantsPlayback)
+        XCTAssertTrue(store.radio.history.events.isEmpty)
+        store.pause()
     }
 
     func testSearchIgnoresLatePreviousQuery() async throws {

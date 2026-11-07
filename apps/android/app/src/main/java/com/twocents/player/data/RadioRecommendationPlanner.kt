@@ -13,6 +13,7 @@ data class RadioRecommendationRequest(
     val negativeArtistKeys: Set<String> = emptySet(),
     val avoidTrackKeys: Set<String> = emptySet(),
     val tasteProfile: TasteProfile = TasteProfile(),
+    val sessionFeedback: List<RadioFeedbackEvent> = emptyList(),
 )
 
 class RadioRecommendationPlanner(
@@ -54,10 +55,10 @@ class RadioRecommendationPlanner(
         return RadioRecommendationRequest(
             boundaryState = boundaryState,
             waveTargets = waveTargets,
-            rawCandidateLimit = 12,
+            rawCandidateLimit = 16,
             favoriteSeeds = seedSelector.select(favorites, history, session),
             positiveTrackIds = history.positiveTrackIds + session.favoritedTrackIds,
-            negativeTrackIds = history.negativeTrackIds + session.skippedTrackIds,
+            negativeTrackIds = history.negativeTrackIds,
             avoidTrackIds = session.queuedRecommendations.map { it.track.id }.toSet() +
                 session.playedTrackIds +
                 session.unavailableTrackIds +
@@ -67,6 +68,7 @@ class RadioRecommendationPlanner(
             negativeArtistKeys = history.negativeArtistKeys,
             avoidTrackKeys = history.recentTrackKeys.take(RECENT_TRACK_AVOID_LIMIT).toSet(),
             tasteProfile = history.tasteProfile,
+            sessionFeedback = history.events.filter { it.timestampMs >= session.startedAtMs }.takeLast(12),
         )
     }
 

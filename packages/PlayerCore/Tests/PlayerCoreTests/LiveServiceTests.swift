@@ -1,8 +1,26 @@
 import XCTest
+import AVFoundation
+import AudioToolbox
 @testable import PlayerCore
 
 /// Opt-in integration check; normal CI remains deterministic and offline.
 final class LiveServiceTests: XCTestCase {
+    func testLiveLosslessKuwoStream() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_LIVE_MUSIC_TESTS"] == "1" else {
+            throw XCTSkip("Set RUN_LIVE_MUSIC_TESTS=1 to contact music providers")
+        }
+        let track = Track(source: .kuwo, sourceId: "23542423", title: "蓝莲花", artist: "许巍", durationMs: 270_524)
+        let resolved = try await MusicService().resolveSource(track)
+        let asset = AVURLAsset(url: try XCTUnwrap(URL(string: resolved.audioUrl)))
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        let audioTrack = try XCTUnwrap(audioTracks.first)
+        let formats = try await audioTrack.load(.formatDescriptions)
+        XCTAssertEqual(formats.first.map(CMFormatDescriptionGetMediaSubType), kAudioFormatFLAC)
+        let duration = try await asset.load(.duration).seconds
+        XCTAssertGreaterThan(duration, 260)
+
+    }
+
     func testLiveCatalogLyricsAndPlayableStream() async throws {
         guard ProcessInfo.processInfo.environment["RUN_LIVE_MUSIC_TESTS"] == "1" else {
             throw XCTSkip("Set RUN_LIVE_MUSIC_TESTS=1 to contact music providers")

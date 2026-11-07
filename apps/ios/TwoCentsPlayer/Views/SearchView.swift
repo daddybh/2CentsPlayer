@@ -4,6 +4,7 @@ import PlayerCore
 
 @Observable @MainActor
 final class SearchModel {
+    private(set) var artist: MusicArtist?
     private(set) var tracks: [Track] = []
     private(set) var isLoading = false
     private(set) var hasSearched = false
@@ -18,11 +19,14 @@ final class SearchModel {
         generation = UUID()
         let token = generation
         self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        tracks = []; offsets = [:]; sources = Set(TrackSource.allCases); message = ""; hasSearched = false; isLoading = false
+        artist = nil; tracks = []; offsets = [:]; sources = Set(TrackSource.allCases); message = ""; hasSearched = false; isLoading = false
         guard !self.query.isEmpty else { return }
         isLoading = true
         do { try await Task.sleep(for: .milliseconds(350)) }
         catch { if generation == token { isLoading = false }; return }
+        let found = try? await music.searchArtists(self.query)
+        guard !Task.isCancelled, generation == token else { return }
+        artist = found?.first { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == self.query }
         await fetch(music: music, token: token)
     }
 
@@ -62,10 +66,25 @@ struct SearchView: View {
                         Text(model.message).font(.subheadline).foregroundStyle(RoomTheme.coral)
                         Button("重试搜索") { retry += 1 }.frame(minHeight: 44)
                     }
+                    if let artist = model.artist {
+                        NavigationLink { ArtistDetailView(artist: artist) } label: {
+                            HStack(spacing: 14) {
+                                Artwork(url: artist.coverUrl, size: 64).clipShape(Circle())
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text("歌手").font(.caption).foregroundStyle(RoomTheme.mint)
+                                    Text(artist.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                                    Text("查看热门歌曲").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.right.circle.fill").foregroundStyle(RoomTheme.mint)
+                            }.padding(16).background(RoomTheme.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: 22))
+                                .overlay(RoundedRectangle(cornerRadius: 22).stroke(RoomTheme.mint.opacity(0.2)))
+                        }.buttonStyle(.plain)
+                    }
                     if !model.tracks.isEmpty {
                         Text("\(model.tracks.count) 首歌曲 · 点歌将替换当前队列").font(.caption).foregroundStyle(.secondary)
                         TrackList(tracks: model.tracks)
-                    } else if model.hasSearched && !model.isLoading && model.message.isEmpty {
+                    } else if model.artist == nil && model.hasSearched && !model.isLoading && model.message.isEmpty {
                         StatusCard(title: "没有找到相关音乐", message: "试试更短的歌名，或换一个歌手。", symbol: "magnifyingglass")
                     }
                     if model.isLoading { ProgressView("正在搜索…").frame(maxWidth: .infinity).padding() }

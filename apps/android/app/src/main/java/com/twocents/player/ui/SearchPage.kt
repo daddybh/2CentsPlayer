@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -84,6 +85,7 @@ fun SearchPage(
     onNavigateBack: () -> Unit,
     onSelectTrack: (Track) -> Unit,
     onToggleFavorite: (Track) -> Unit,
+    onSelectArtist: (com.twocents.player.data.MusicArtist) -> Unit = {},
     modifier: Modifier = Modifier,
     backHandlerEnabled: Boolean = true,
 ) {
@@ -94,7 +96,7 @@ fun SearchPage(
     }
 
     val canPaginateCurrentQuery = state.activeQuery.isNotBlank() && state.activeQuery == state.query.trim()
-    val showsScrollableResults = state.errorMessage == null && state.results.isNotEmpty()
+    val showsScrollableResults = state.errorMessage == null && (state.results.isNotEmpty() || state.artists.isNotEmpty())
 
     Column(
         modifier = modifier
@@ -205,7 +207,7 @@ fun SearchPage(
                 }
             }
 
-            state.hasSearched && state.results.isEmpty() -> {
+            state.hasSearched && state.results.isEmpty() && state.artists.isEmpty() -> {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SearchHintCard(
                         title = "没有找到结果",
@@ -214,13 +216,60 @@ fun SearchPage(
                 }
             }
 
-            state.results.isNotEmpty() -> {
+            (state.results.isNotEmpty() || state.artists.isNotEmpty()) -> {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    items(state.artists, key = { "artist:${it.id}" }) { artist ->
+                        Surface(
+                            onClick = { focusManager.clearFocus(force = true); onSelectArtist(artist) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            color = SurfaceSecondary,
+                            border = BorderStroke(1.dp, AccentMint.copy(alpha = 0.20f)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .background(Brush.horizontalGradient(listOf(
+                                        AccentMint.copy(alpha = 0.08f), Color.Transparent,
+                                    )))
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(64.dp).clip(CircleShape)
+                                        .background(AccentMint.copy(alpha = 0.12f))
+                                        .border(1.dp, AccentMint.copy(alpha = 0.24f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(artist.name.take(1), color = AccentMint,
+                                        style = MaterialTheme.typography.headlineSmall)
+                                    AsyncImage(
+                                        model = artist.coverUrl,
+                                        contentDescription = "${artist.name}头像",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text("歌手", color = AccentMint, style = MaterialTheme.typography.labelSmall)
+                                    Text(artist.name, style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("查看热门歌曲", style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Box(Modifier.size(32.dp).background(AccentMint.copy(alpha = 0.10f), CircleShape),
+                                    contentAlignment = Alignment.Center) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null,
+                                        tint = AccentMint, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
                     items(state.results, key = { it.id }) { result ->
                         SearchResultCard(
                             track = result,

@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import MediaPlayer
 import Observation
 import PlayerCore
@@ -14,6 +15,8 @@ final class PlayerStore {
     private(set) var isPlaying = false
     private(set) var wantsPlayback = false
     private(set) var isPreparing = false
+    private(set) var audioQuality: AudioQualityInfo?
+    private(set) var audioQualityLoading = false
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private(set) var lyricLines: [LyricLine] = []
@@ -46,6 +49,7 @@ final class PlayerStore {
     @ObservationIgnored private var radioTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
     @ObservationIgnored private var metadataTask: Task<Void, Never>?
+    @ObservationIgnored private var audioQualityTask: Task<Void, Never>?
     @ObservationIgnored private var lyricsGeneration = UUID()
     @ObservationIgnored private var requestedLyricsId: String?
     @ObservationIgnored private var catalogDurationMs = 0
@@ -150,7 +154,7 @@ final class PlayerStore {
     }
 
     deinit {
-        playTask?.cancel(); lyricsTask?.cancel(); artworkTask?.cancel(); radioTask?.cancel(); prefetchTask?.cancel(); metadataTask?.cancel()
+        playTask?.cancel(); lyricsTask?.cancel(); artworkTask?.cancel(); radioTask?.cancel(); prefetchTask?.cancel(); metadataTask?.cancel(); audioQualityTask?.cancel()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         notifications.forEach(NotificationCenter.default.removeObserver)
         commands.forEach { $0.0.removeTarget($0.1) }
@@ -159,6 +163,7 @@ final class PlayerStore {
     func play(_ tracks: [Track], startingAt track: Track) {
         recordCompletion()
         stopRadio(collapseQueue: false)
+        radio.explicitReplay(track)
         queue.replace(tracks, startingAt: track.id)
         beginCurrent()
     }
@@ -179,6 +184,7 @@ final class PlayerStore {
         guard queue.tracks.indices.contains(index) else { return }
         if index != queue.index, let track = current { radio.skip(track, positionMs: Int(position * 1000), durationMs: Int(duration * 1000)) }
         guard queue.select(index) else { return }
+        if let track = current { radio.explicitReplay(track) }
         beginCurrent()
     }
 
@@ -209,6 +215,7 @@ final class PlayerStore {
         recordCompletion()
         let previous = radioActive ? max(0, queue.index - 1) : (queue.index + queue.tracks.count - 1) % queue.tracks.count
         guard queue.select(previous) else { return }
+        if let track = current { radio.explicitReplay(track) }
         beginCurrent()
     }
 
@@ -255,8 +262,9 @@ final class PlayerStore {
         advanceAfterRefill = false
         generation = UUID()
         let token = generation
-        playTask?.cancel(); lyricsTask?.cancel(); artworkTask?.cancel(); prefetchTask?.cancel(); metadataTask?.cancel()
+        playTask?.cancel(); lyricsTask?.cancel(); artworkTask?.cancel(); prefetchTask?.cancel(); metadataTask?.cancel(); audioQualityTask?.cancel()
         itemObservation = nil
+        audioQuality = nil; audioQualityLoading = true
         player.pause(); player.replaceCurrentItem(with: nil)
         isPlaying = false; isPreparing = true; isResolving = true; wantsPlayback = autoplay
         position = startPosition; catalogDurationMs = track.durationMs; duration = Double(track.durationMs) / 1000
@@ -305,6 +313,7 @@ final class PlayerStore {
                         else if item.status == .readyToPlay {
                             self.isPreparing = false
                             if self.rejectShortAudioIfNeeded() { return }
+                            self.readAudioQuality(item, token: token)
                         }
                     }
                 }
@@ -322,6 +331,40 @@ final class PlayerStore {
                 guard !Task.isCancelled, self.generation == token else { return }
                 self.recoverPlayback(error.localizedDescription)
             }
+        }
+    }
+
+    private func readAudioQuality(_ item: AVPlayerItem, token: UUID) {
+        audioQualityTask?.cancel()
+        audioQualityLoading = true
+        audioQualityTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.generation == token { self.audioQualityLoading = false } }
+            do {
+                let tracks = try await item.asset.loadTracks(withMediaType: .audio)
+                guard let track = tracks.first else { return }
+                let descriptions = try await track.load(.formatDescriptions)
+                guard let description = descriptions.first,
+                      let basic = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee else { return }
+                let codec: String
+                switch basic.mFormatID {
+                case kAudioFormatFLAC: codec = "FLAC"
+                case kAudioFormatAppleLossless: codec = "ALAC"
+                case kAudioFormatMPEGLayer3: codec = "MP3"
+                case kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2: codec = "AAC"
+                case kAudioFormatLinearPCM: codec = "PCM"
+                case kAudioFormatOpus: codec = "Opus"
+                default: return
+                }
+                let rate = (try? await track.load(.estimatedDataRate)) ?? 0
+                try Task.checkCancellation()
+                guard self.generation == token, self.player.currentItem === item else { return }
+                self.audioQuality = AudioQualityInfo(
+                    codec: codec,
+                    bitRate: rate.isFinite && rate > 0 && rate < Float(Int32.max) ? Int(rate) : 0,
+                    sampleRate: basic.mSampleRate.isFinite && basic.mSampleRate > 0 && basic.mSampleRate < Double(Int32.max) ? Int(basic.mSampleRate) : 0,
+                    bitDepth: Int(basic.mBitsPerChannel), estimatedBitRate: true)
+            } catch { /* Audio metadata must never delay or interrupt playback. */ }
         }
     }
 
@@ -428,15 +471,16 @@ final class PlayerStore {
         }
         if let track = current { radio.markUnavailable(track) }
         failPlayback(message)
-        if radioActive && shouldPlay {
+        if shouldPlay {
             unavailableProbeCount += 1
             if unavailableProbeCount < 3 && queue.remaining > 0 { advance(manual: false) }
-            else if unavailableProbeCount < 3 && queue.remaining == 0 { advanceAfterRefill = true; refillRadio(force: true) }
-            else { stopRadio(message: "暂时没有可播放的推荐歌曲，可稍后重试") }
+            else if radioActive && unavailableProbeCount < 3 && queue.remaining == 0 { advanceAfterRefill = true; refillRadio(force: true) }
+            else if radioActive { stopRadio(message: "暂时没有可播放的推荐歌曲，可稍后重试") }
         }
     }
 
     private func failPlayback(_ message: String) {
+        audioQualityTask?.cancel(); audioQualityLoading = false
         player.pause(); player.replaceCurrentItem(with: nil)
         wantsPlayback = false; isPlaying = false; isPreparing = false; isResolving = false
         errorMessage = message

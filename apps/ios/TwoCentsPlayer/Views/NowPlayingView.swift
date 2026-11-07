@@ -38,22 +38,33 @@ struct NowPlayingView: View {
     @State private var showLyrics = false
     var body: some View {
         NavigationStack {
-            ScrollView {
+            GeometryReader { geometry in
                 if let track = player.current {
-                    VStack(spacing: 24) {
-                        ViewThatFits(in: .horizontal) {
-                            Artwork(url: track.coverUrl, size: 300)
-                            Artwork(url: track.coverUrl, size: 220)
-                        }.shadow(color: RoomTheme.lavender.opacity(0.12), radius: 35, y: 14).padding(.top, 12)
+                    VStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        Artwork(url: track.coverUrl, size: max(0, min(300, geometry.size.width - 48, geometry.size.height - 380)))
+                            .shadow(color: RoomTheme.lavender.opacity(0.12), radius: 20, y: 8)
+                        Spacer(minLength: 0)
                         HStack(alignment: .top, spacing: 12) {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(track.title).font(.system(.title, design: .serif).weight(.semibold))
-                                Text(track.artist).foregroundStyle(.secondary)
-                                if !track.album.isEmpty { Text(track.album).font(.caption).foregroundStyle(.secondary) }
+                                Text(track.title).font(.title2.weight(.semibold)).lineLimit(1)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack {
+                                        ForEach(track.artist.components(separatedBy: CharacterSet(charactersIn: ",、/" )).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }, id: \.self) { name in
+                                            NavigationLink { ArtistLookupView(name: name) } label: { Text(name).lineLimit(1).foregroundStyle(RoomTheme.mint) }
+                                        }
+                                    }
+                                }
+                                if !track.album.isEmpty { Text(track.album).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                             }
                             Spacer(minLength: 0)
                             IconButton(title: player.isFavorite(track) ? "取消收藏" : "收藏", symbol: player.isFavorite(track) ? "heart.fill" : "heart", color: RoomTheme.coral) { player.toggleFavorite(track) }
                         }
+                        Label(player.audioQuality?.summary ?? (player.audioQualityLoading ? "正在识别音质…" : "音质信息暂不可用"), systemImage: "waveform")
+                            .font(.caption).foregroundStyle(RoomTheme.mint)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel("实际音质：\(player.audioQuality?.summary ?? "暂未识别")")
+                            .accessibilityIdentifier("audioQuality")
                         VStack(spacing: 4) {
                             Slider(value: Binding(get: { isScrubbing ? (scrubPosition ?? player.position) : player.position }, set: { scrubPosition = $0 }),
                                    in: 0...max(1, player.duration)) { editing in
@@ -74,23 +85,13 @@ struct NowPlayingView: View {
                                     Circle().fill(RoomTheme.mint)
                                     if player.isPreparing { ProgressView().tint(RoomTheme.background) }
                                     else { Image(systemName: player.wantsPlayback ? "pause.fill" : "play.fill").font(.title).foregroundStyle(RoomTheme.background) }
-                                }.frame(width: 76, height: 76)
+                                }.frame(width: 64, height: 64)
                             }.buttonStyle(.plain).accessibilityLabel(player.wantsPlayback ? "暂停" : "播放").accessibilityIdentifier("mainPlayPause")
                             IconButton(title: "下一首", symbol: "forward.end.fill") { player.next() }.disabled(!player.canGoNext)
                         }
                         if let message = player.errorMessage {
-                            Text(message).font(.subheadline).foregroundStyle(RoomTheme.coral)
+                            Text(message).lineLimit(1).font(.caption).foregroundStyle(RoomTheme.coral)
                             Button("重试播放") { player.retryPlayback() }.frame(minHeight: 44)
-                        }
-                        if let reason = player.reasons[track.id], player.radioActive {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Label("为什么是这首歌", systemImage: "sparkles").font(.caption).foregroundStyle(RoomTheme.lavender)
-                                Text(reason).font(.subheadline)
-                                Button("减少类似推荐", systemImage: "hand.thumbsdown") { player.dislikeCurrent() }.font(.caption).frame(minHeight: 44)
-                                if let notice = player.radio.feedbackNotice {
-                                    Button("撤销对「\(notice.title)」的反馈") { player.undoRadioDislike() }.font(.caption).frame(minHeight: 44)
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading).roomCard()
                         }
                         HStack {
                             Button("歌词", systemImage: "quote.bubble") { showLyrics = true }.frame(minHeight: 48)
@@ -100,10 +101,20 @@ struct NowPlayingView: View {
                             Button("队列", systemImage: "list.bullet") { showQueue = true }.frame(minHeight: 48)
                         }.font(.subheadline).foregroundStyle(RoomTheme.lavender)
                         Text(track.source.label).font(.caption2).foregroundStyle(.secondary)
-                    }.padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                    }.padding(.horizontal, 24).padding(.vertical, 8).frame(maxWidth: 560).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }.roomPage().navigationTitle("正在播放").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .topBarLeading) { Button("收起", systemImage: "chevron.down") { dismiss() } } }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { Button("收起", systemImage: "chevron.down") { dismiss() } }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        if player.radioActive {
+                            Menu("更多", systemImage: "ellipsis") {
+                                Button("不喜欢这首", systemImage: "hand.thumbsdown") { player.dislikeCurrent() }
+                                if player.radio.feedbackNotice != nil { Button("撤销不喜欢") { player.undoRadioDislike() } }
+                            }
+                        }
+                    }
+                }
                 .sheet(isPresented: $showQueue) { QueueView() }
                 .navigationDestination(isPresented: $showLyrics) { LyricsView() }
                 .onChange(of: player.current?.id) { _, _ in isScrubbing = false; scrubPosition = nil }

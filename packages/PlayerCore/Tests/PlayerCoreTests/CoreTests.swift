@@ -2,6 +2,14 @@ import XCTest
 @testable import PlayerCore
 
 final class CoreTests: XCTestCase {
+    func testAudioQualityReportsActualFieldsAndLabelsEstimatedBitrate() {
+        XCTAssertEqual(AudioQualityInfo(codec: "FLAC", sampleRate: 48000, bitDepth: 24).summary, "无损 · FLAC · 24-bit / 48 kHz")
+        XCTAssertEqual(AudioQualityInfo(codec: "FLAC", sampleRate: 44100).summary, "无损 · FLAC · 44.1 kHz")
+        XCTAssertEqual(AudioQualityInfo(codec: "MP3", bitRate: 320000, sampleRate: 44100, estimatedBitRate: true).summary, "高音质 · MP3 · 约 320 kbps · 44.1 kHz")
+        XCTAssertEqual(AudioQualityInfo(codec: "MP3", bitRate: 128012).summary, "标准音质 · MP3 · 128 kbps")
+        XCTAssertEqual(AudioQualityInfo(codec: "MP3", sampleRate: 44100).summary, "MP3 · 44.1 kHz")
+    }
+
     private func fixture(_ name: String) throws -> Data {
         let packages = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()

@@ -2,6 +2,9 @@ import Foundation
 
 public protocol MusicServing: Sendable {
     func search(_ keyword: String, offsets: [TrackSource: Int], sources: Set<TrackSource>) async throws -> SearchPage
+    func searchArtists(_ keyword: String) async throws -> [MusicArtist]
+    func popularArtists() async throws -> [MusicArtist]
+    func artistTracks(id: String) async throws -> [Track]
     func charts() async throws -> [MusicChart]
     func chartTracks(id: String) async throws -> [Track]
     func resolve(_ track: Track) async throws -> Track
@@ -15,6 +18,10 @@ public protocol MusicServing: Sendable {
 }
 
 public extension MusicServing {
+    func searchArtists(_ keyword: String) async throws -> [MusicArtist] { [] }
+    func popularArtists() async throws -> [MusicArtist] { throw PlayerError.message("歌手列表暂不可用") }
+    func artistTracks(id: String) async throws -> [Track] { throw PlayerError.message("歌手歌曲暂不可用") }
+
     func metadata(_ track: Track) async throws -> Track { track }
     func radioSearch(_ keyword: String, limitPerSource: Int) async throws -> [Track] {
         let page = try await search(keyword, offsets: [:], sources: Set(TrackSource.allCases))
@@ -86,6 +93,34 @@ public struct MusicService: MusicServing, Sendable {
             throw PlayerError.message("酷我搜索数据异常")
         }
         return root.objects("abslist").compactMap(Self.kuwoTrack)
+    }
+
+    public func searchArtists(_ keyword: String) async throws -> [MusicArtist] {
+        let root = try await json("https://music.163.com/api/cloudsearch/pc", form: ["s": keyword.trimmed, "type": "100", "limit": "5", "offset": "0"])
+        return root.object("result").objects("artists").compactMap { item in
+            let id = item.string("id"), name = item.string("name").trimmed
+            guard !id.isEmpty, !name.isEmpty else { return nil }
+            return MusicArtist(id: id, name: name, coverUrl: item.string("img1v1Url").secureURL, rank: 0)
+        }
+    }
+
+    public func popularArtists() async throws -> [MusicArtist] {
+        let root = try await json("https://music.163.com/api/artist/top", query: ["limit": "100", "offset": "0"])
+        guard root["artists"] is [[String: Any]] else { throw PlayerError.message("歌手列表返回不完整") }
+        var seen = Set<String>()
+        return root.objects("artists").enumerated().compactMap { index, item in
+            let id = item.string("id"), name = item.string("name").trimmed
+            guard item.int("id") > 0, !name.isEmpty, seen.insert(id).inserted else { return nil }
+            let cover = item.string("img1v1Url").isEmpty ? item.string("picUrl") : item.string("img1v1Url")
+            return MusicArtist(id: id, name: name, coverUrl: cover.secureURL, rank: index + 1)
+        }
+    }
+
+    public func artistTracks(id: String) async throws -> [Track] {
+        guard let numericID = Int64(id), numericID > 0 else { throw PlayerError.message("歌手 ID 无效") }
+        let root = try await json("https://music.163.com/api/artist/\(numericID)")
+        guard root["hotSongs"] is [[String: Any]] else { throw PlayerError.message("歌手歌曲返回不完整") }
+        return root.objects("hotSongs").compactMap(Self.neteaseTrack)
     }
 
     public func charts() async throws -> [MusicChart] {
@@ -194,57 +229,72 @@ public struct MusicService: MusicServing, Sendable {
         throw PlayerError.message("“\(track.title)”暂无可播放的完整音源，请尝试其他歌曲")
     }
 
+    // Each provider may return a lower available tier; accept a complete stream immediately.
+    static let preferredPlaybackLevels = ["lossless", "exhigh", "standard"]
+    static let preferredKuwoFormats = ["format=flac&br=2000kflac", "format=mp3&br=320kmp3", "format=mp3"]
+
     func resolveSource(_ track: Track) async throws -> Track {
-        var copy = track
-        if track.source == .netease {
-            return try await resolveNetease(track)
-        } else {
-            let query = "user=0&corp=kuwo&source=kwplayer_ar_5.1.0.0_B_jiakong_vh.apk&p2p=1&type=convert_url2&sig=0&format=mp3&rid=\(track.sourceId)"
-            let request = try Requests.make("http://mobi.kuwo.cn/mobi.s", query: ["f": "kuwo", "q": KuwoCrypto.encryptQuery(query)])
-            let body = String(decoding: try await transport.data(for: request), as: UTF8.self)
-            guard let line = body.components(separatedBy: .newlines).first(where: { $0.hasPrefix("url=") }),
-                  Self.validStream(String(line.dropFirst(4))) else { throw PlayerError.message("酷我音源暂时不可用") }
-            copy.audioUrl = String(line.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if track.source == .netease { return try await resolveNetease(track) }
+        for format in Self.preferredKuwoFormats {
+            do {
+                try Task.checkCancellation()
+                let query = "user=0&corp=kuwo&source=kwplayer_ar_5.1.0.0_B_jiakong_vh.apk&p2p=1&type=convert_url2&sig=0&\(format)&rid=\(track.sourceId)"
+                let request = try Requests.make("http://mobi.kuwo.cn/mobi.s", query: ["f": "kuwo", "q": KuwoCrypto.encryptQuery(query)])
+                let body = String(decoding: try await transport.data(for: request), as: UTF8.self)
+                guard let line = body.components(separatedBy: .newlines).first(where: { $0.hasPrefix("url=") }) else { continue }
+                let url = String(line.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard Self.validStream(url) else { continue }
+                var result = track; result.audioUrl = url
+                return result
+            } catch { try rethrowRadioCancellation(error); if error is URLError { break } }
         }
-        return copy
+        throw PlayerError.message("酷我音源暂时不可用")
     }
 
     private func resolveNetease(_ track: Track) async throws -> Track {
-        do { return try await resolveOfficialNetease(track) }
-        catch { try rethrowRadioCancellation(error) }
+        for level in Self.preferredPlaybackLevels {
+            do { return try await resolveOfficialNetease(track, level: level) }
+            catch { try rethrowRadioCancellation(error); if error is URLError { break } }
+        }
         // Same provider order as Android: official → Cunyu → Cenguigui → alternate music source.
-        do {
-            let root = try await json("https://www.cunyuapi.top/163music_play", query: ["id": track.sourceId, "quality": "standard"])
-            let url = root.string("song_file_url")
-            let time = Self.lyricDurationMs(root.string("lyric"))
-            if Self.validStream(url), PlaybackQuality.accepts(catalogMs: track.durationMs, resolvedMs: time, isPreview: false) {
-                var result = track; result.audioUrl = url.secureURL
-                if time > 0 { result.durationMs = time }
-                return result
-            }
-        } catch { try rethrowRadioCancellation(error) }
-        do {
-            let root = try await json("https://api-v2.cenguigui.cn/api/netease/music_v1.php", query: ["id": track.sourceId, "type": "json", "level": "standard"])
-            let item = root.object("data"), url = item.string("url")
-            let parts = item.string("duration").split(separator: ":").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            let time: Int
-            if parts.count == 3 { time = parts[0] * 3_600_000 + parts[1] * 60_000 + parts[2] * 1_000 }
-            else if parts.count == 2 { time = parts[0] * 60_000 + parts[1] * 1_000 }
-            else { time = (parts.first ?? 0) * 1_000 }
-            if Self.validStream(url), PlaybackQuality.accepts(catalogMs: track.durationMs, resolvedMs: time, isPreview: false) {
-                var result = track; result.audioUrl = url.secureURL
-                if time > 0 { result.durationMs = time }
-                return result
-            }
-        } catch { try rethrowRadioCancellation(error) }
+        for level in Self.preferredPlaybackLevels {
+            do {
+                let root = try await json("https://www.cunyuapi.top/163music_play", query: ["id": track.sourceId, "quality": level])
+                let url = root.string("song_file_url")
+                let time = Self.lyricDurationMs(root.string("lyric"))
+                if Self.validStream(url), PlaybackQuality.accepts(catalogMs: track.durationMs, resolvedMs: time, isPreview: false) {
+                    var result = track; result.audioUrl = url.secureURL
+                    if time > 0 { result.durationMs = time }
+                    return result
+                }
+                // Missing credentials will not improve by trying a lower quality.
+                if root.string("error").contains("api_token") { break }
+            } catch { try rethrowRadioCancellation(error); if error is URLError { break } }
+        }
+        for level in Self.preferredPlaybackLevels {
+            do {
+                let root = try await json("https://api-v2.cenguigui.cn/api/netease/music_v1.php", query: ["id": track.sourceId, "type": "json", "level": level])
+                let item = root.object("data"), url = item.string("url")
+                let parts = item.string("duration").split(separator: ":").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                let time: Int
+                if parts.count == 3 { time = parts[0] * 3_600_000 + parts[1] * 60_000 + parts[2] * 1_000 }
+                else if parts.count == 2 { time = parts[0] * 60_000 + parts[1] * 1_000 }
+                else { time = (parts.first ?? 0) * 1_000 }
+                if Self.validStream(url), PlaybackQuality.accepts(catalogMs: track.durationMs, resolvedMs: time, isPreview: false) {
+                    var result = track; result.audioUrl = url.secureURL
+                    if time > 0 { result.durationMs = time }
+                    return result
+                }
+            } catch { try rethrowRadioCancellation(error); if error is URLError { break } }
+        }
         throw PlayerError.message("网易云暂无可播放的完整音源")
     }
 
-    private func resolveOfficialNetease(_ track: Track) async throws -> Track {
+    private func resolveOfficialNetease(_ track: Track, level: String) async throws -> Track {
         let header: [String: String] = ["os": "pc", "appver": "2.7.1.198277", "osver": "", "deviceId": "pyncm!", "requestId": String(RadioClock.nowMs)]
         let headerJSON = String(decoding: try JSONSerialization.data(withJSONObject: header), as: UTF8.self)
         let identifier: Any = Int64(track.sourceId).map { $0 as Any } ?? track.sourceId
-        let payload: [String: Any] = ["ids": [identifier], "level": "standard", "encodeType": "flac", "header": headerJSON]
+        let payload: [String: Any] = ["ids": [identifier], "level": level, "encodeType": "flac", "header": headerJSON]
         let data = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
         let params = try NeteaseCrypto.encrypt(path: "/api/song/enhance/player/url/v1", payload: String(decoding: data, as: UTF8.self))
         let root = try await json("https://interface3.music.163.com/eapi/song/enhance/player/url/v1", form: ["params": params])

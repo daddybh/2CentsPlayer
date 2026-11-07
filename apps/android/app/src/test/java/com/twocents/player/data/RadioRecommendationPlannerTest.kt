@@ -5,6 +5,16 @@ import org.junit.Test
 
 class RadioRecommendationPlannerTest {
     @Test
+    fun sessionContextExcludesEarlierFeedback() {
+        val old = RadioFeedbackEvent("old", "a", RadioFeedbackType.POSITIVE, 99L)
+        val current = RadioFeedbackEvent("new", "b", RadioFeedbackType.STRONG_POSITIVE, 101L)
+        val result = RadioRecommendationPlanner().buildRequest(emptyList(),
+            RadioHistorySnapshot(events = listOf(old, current)),
+            RadioSessionState(sessionId = 7L, startedAtMs = 100L))
+        assertEquals(listOf(current), result.sessionFeedback)
+    }
+
+    @Test
     fun buildRequest_usesBalancedWaveByDefault() {
         val planner = RadioRecommendationPlanner()
         val favorites = (1..35).map { index ->
@@ -42,11 +52,11 @@ class RadioRecommendationPlannerTest {
 
         assertEquals(RadioBoundaryState.BALANCED, result.boundaryState)
         assertEquals(RadioWaveTargets(4, 2, 1), result.waveTargets)
-        assertEquals(12, result.rawCandidateLimit)
+        assertEquals(16, result.rawCandidateLimit)
         assertEquals(3, result.favoriteSeeds.size)
         assertEquals(favorites.take(3), result.favoriteSeeds)
         assertEquals(setOf("older-positive"), result.positiveTrackIds)
-        assertEquals(setOf("older-negative", "skipped-1"), result.negativeTrackIds)
+        assertEquals(setOf("older-negative"), result.negativeTrackIds)
         assertEquals(
             setOf("queue-1", "played-1", "recent-played", "older-positive"),
             result.avoidTrackIds,
@@ -108,7 +118,7 @@ class RadioRecommendationPlannerTest {
         assertEquals(RadioBoundaryState.RECOVERING, result.boundaryState)
         assertEquals(RadioWaveTargets(5, 1, 0), result.waveTargets)
         assertEquals(setOf("history-positive", "session-favorited"), result.positiveTrackIds)
-        assertEquals(setOf("history-negative", "session-skipped"), result.negativeTrackIds)
+        assertEquals(setOf("history-negative"), result.negativeTrackIds)
     }
 
     @Test

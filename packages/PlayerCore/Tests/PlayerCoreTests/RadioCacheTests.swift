@@ -27,7 +27,7 @@ final class RadioCacheTests: XCTestCase {
         let catalog = RadioCatalogSpy(), clock = TestRadioClock()
         let pool = RadioHotPool(music: catalog, clock: { clock.now() })
         let first = try await pool.tracks()
-        XCTAssertEqual(first.count, 60); XCTAssertEqual(first.first?.sourceId, "chart0-0"); XCTAssertEqual(first.last?.sourceId, "chart1-9")
+        XCTAssertEqual(first.count, 200); XCTAssertEqual(first.first?.sourceId, "chart0-0"); XCTAssertEqual(first.last?.sourceId, "chart3-49")
         _ = try await pool.tracks()
         let requests = await catalog.chartRequests, peak = await catalog.peak
         XCTAssertEqual(requests.count, 10); XCTAssertTrue(requests.allSatisfy { $0.1 == 50 }); XCTAssertLessThanOrEqual(peak, 4)

@@ -46,6 +46,78 @@ class PlayerViewModelTest {
     }
 
     @Test
+    fun audioQualityClearsOnSwitchAndRejectsPreviousTrackMetadata() {
+        val viewModel = PlayerViewModel(FakeApplication())
+        val first = track("first", "First")
+        val next = track("next", "Next")
+        val lossless = com.twocents.player.data.AudioQualityInfo("FLAC", sampleRate = 48000, bitDepth = 24)
+        viewModel.onPlayerQueueChanged(listOf(first), 0, 10000L, first.durationMs, true)
+        viewModel.onAudioQualityChanged(first.id, lossless)
+        assertEquals(lossless, viewModel.playbackState.audioQuality)
+        viewModel.selectTrack(next)
+        assertNull(viewModel.playbackState.audioQuality)
+        viewModel.onAudioQualityChanged(first.id, lossless)
+        assertNull(viewModel.playbackState.audioQuality)
+        viewModel.onPlayerQueueChanged(listOf(next), 0, 0L, next.durationMs, true)
+        val mp3 = com.twocents.player.data.AudioQualityInfo("MP3", 128000, 44100)
+        viewModel.onAudioQualityChanged(next.id, mp3)
+        assertEquals(mp3, viewModel.playbackState.audioQuality)
+    }
+
+    @Test
+    fun latePlaybackErrorForOldSongDoesNotRestartSelectedSong() {
+        val viewModel = PlayerViewModel(FakeApplication())
+        val selected = track("selected", "Selected")
+        viewModel.selectTrack(selected)
+        val command = viewModel.pendingPlayerCommand
+        viewModel.onPlayerError("late error", "netease:old")
+        assertEquals(command, viewModel.pendingPlayerCommand)
+        assertEquals(selected.id, viewModel.playbackState.currentTrack?.id)
+        assertTrue(viewModel.playbackState.playWhenReady)
+    }
+
+    @Test
+    fun prefetchedQueueDoesNotReloadOrPauseCurrentStream() {
+        val viewModel = PlayerViewModel(FakeApplication())
+        val current = track("current", "Current")
+        val next = track("next", "Next")
+        viewModel.onPlayerQueueChanged(listOf(current), 0, 42000L, current.durationMs, true)
+        viewModel.invokePublishQueue(listOf(current, next), "REGULAR")
+        val command = viewModel.pendingPlayerCommand as PlayerCommand.UpdateQueue
+        assertEquals(current.id, command.currentTrackId)
+        assertEquals(listOf(current.id, next.id), command.queue.map { it.id })
+        assertEquals(42000L, viewModel.playbackState.currentPositionMs)
+        assertTrue(viewModel.playbackState.playWhenReady)
+    }
+
+    @Test
+    fun oldRadioPrefetchCannotRestoreRadioAfterRegularSelection() {
+        val viewModel = PlayerViewModel(FakeApplication())
+        val current = track("regular", "Regular")
+        viewModel.onPlayerQueueChanged(listOf(current), 0, 12000L, current.durationMs, true)
+        viewModel.applyPlaybackSource("REGULAR")
+        viewModel.invokePublishQueue(listOf(current, track("old-radio", "Old Radio")), "AI")
+        assertNull(viewModel.pendingPlayerCommand)
+        assertEquals("REGULAR", viewModel.getPlaybackSource())
+        assertEquals(listOf(current.id), viewModel.playbackState.playlist.map { it.id })
+    }
+
+    @Test
+    fun controllerSnapshotForOldSongCannotOverwriteNewSelection() {
+        val viewModel = PlayerViewModel(FakeApplication())
+        val old = track("old", "Old")
+        val selected = track("selected", "Selected")
+        viewModel.onPlayerQueueChanged(listOf(old), 0, 14000L, old.durationMs, true)
+        viewModel.selectTrack(selected)
+        viewModel.onPlayerQueueChanged(listOf(old), 0, 15000L, old.durationMs, false)
+        assertEquals(selected.id, viewModel.playbackState.currentTrack?.id)
+        assertTrue(viewModel.playbackState.playWhenReady)
+        viewModel.onPlayerQueueChanged(listOf(selected), 0, 0L, selected.durationMs, false, true, true)
+        assertEquals(selected.id, viewModel.playbackState.currentTrack?.id)
+        assertTrue(viewModel.playbackState.isPreparing)
+    }
+
+    @Test
     fun toggleHeartMode_whenRadioActive_unwindsToSingleTrackRegularQueue() {
         val application = FakeApplication()
         val viewModel = PlayerViewModel(application)
@@ -133,7 +205,7 @@ class PlayerViewModelTest {
 
         assertEquals(1, eventsForSkippedTrack.size)
         assertEquals(RadioFeedbackType.MILD_NEGATIVE, eventsForSkippedTrack.single().type)
-        assertTrue(history.negativeTrackIds.contains(skippedTrack.id))
+        assertFalse(history.negativeTrackIds.contains(skippedTrack.id))
         assertFalse(history.positiveTrackIds.contains(skippedTrack.id))
         assertEquals(
             listOf(nextTrack.id),
@@ -159,9 +231,8 @@ class PlayerViewModelTest {
         val history = RadioHistoryStore(
             application.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
         ).loadSnapshot(System.currentTimeMillis())
-        val artistStat = history.tasteProfile.artists.single { it.key == "artist regular-skip" }
-
-        assertTrue(artistStat.negativeScore > 0)
+        assertTrue(history.tasteProfile.artists.none { it.key == "artist regular-skip" && it.negativeScore > 0 })
+        assertTrue(history.tasteProfile.tracks.any { it.title == "Regular Skip" && !it.positive })
         // 普通播放不应写入电台短期反馈/曝光窗口
         assertTrue(history.events.isEmpty())
         assertTrue(history.negativeTrackIds.isEmpty())
@@ -377,7 +448,7 @@ class PlayerViewModelTest {
         assertEquals("netease:expired", command.queue[command.index].id)
         assertTrue(command.queue.all { it.audioUrl.isNotBlank() })
         assertTrue(command.playWhenReady)
-        assertEquals(0L, command.startPositionMs)
+        assertEquals(18L, command.startPositionMs)
     }
 
     @Test
@@ -671,6 +742,7 @@ class PlayerViewModelTest {
         assertTrue(viewModel.playbackState.currentTrack?.audioUrl?.isNotBlank() == true)
         val playbackCommand = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
         viewModel.onPlayerCommandHandled(playbackCommand.id)
+        viewModel.onPlayerQueueChanged(playbackCommand.queue, playbackCommand.index, 0L, appendedTrack.durationMs, true)
         viewModel.onPlayerIsPlayingChanged(true)
         viewModel.onPlayerProgress(1_000L, appendedTrack.durationMs)
         val historyStore = RadioHistoryStore(
@@ -932,6 +1004,13 @@ class PlayerViewModelTest {
         val method = PlayerViewModel::class.java.getDeclaredMethod(name)
         method.isAccessible = true
         method.invoke(this)
+    }
+
+    private fun PlayerViewModel.invokePublishQueue(queue: List<Track>, source: String) {
+        val enumValue = playbackSourceEnum(source)
+        val method = PlayerViewModel::class.java.getDeclaredMethod("publishResolvedQueue", List::class.java, Long::class.javaPrimitiveType, enumValue.javaClass)
+        method.isAccessible = true
+        method.invoke(this, queue, getPrivateField("latestPlaybackRequestId"), enumValue)
     }
 
     private fun PlayerViewModel.invokePrepareTrackForPlayback(
