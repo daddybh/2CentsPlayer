@@ -87,7 +87,7 @@ struct RadioPoolItem: Sendable {
     var source: String
 }
 
-struct RadioAICandidates: RadioCandidateSource {
+struct RadioAICandidates: RadioCandidateSource, RadioDj {
     let music: any MusicServing
     let transport: any HTTPTransport
     let hotPool: RadioHotPool
@@ -95,6 +95,42 @@ struct RadioAICandidates: RadioCandidateSource {
     init(music: any MusicServing, transport: any HTTPTransport, clock: @escaping @Sendable () -> Int64) {
         self.music = music; self.transport = transport; self.clock = clock
         hotPool = RadioHotPool(music: music, clock: clock)
+    }
+    func pick(settings: RecommendationSettings, apiKey: String, systemPrompt: String, userPrompt: String) async throws -> RadioDjResult {
+        guard settings.isComplete(apiKey: apiKey) else { throw PlayerError.message("AI 配置不完整") }
+        let messages: [[String: String]] = [
+            ["role": "system", "content": systemPrompt],
+            ["role": "user", "content": userPrompt]
+        ]
+        var call = URLRequest(url: try settings.completionsURL())
+        call.httpMethod = "POST"
+        call.timeoutInterval = 14
+        call.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        call.setValue("Bearer \(apiKey.trimmed)", forHTTPHeaderField: "Authorization")
+        var body: [String: Any] = [
+            "model": settings.model.trimmed,
+            "stream": false,
+            "messages": messages,
+            "temperature": 0.7,
+            "max_tokens": 900
+        ]
+        if settings.isDeepSeek {
+            body["thinking"] = ["type": "disabled"]
+            body["response_format"] = ["type": "json_object"]
+        }
+        call.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let auditID = UUID().uuidString
+        RadioPromptLog.write(id: auditID, phase: "request", body: body)
+        do {
+            let data = try await transport.data(for: call)
+            RadioPromptLog.write(id: auditID, phase: "response", body: String(decoding: data, as: UTF8.self).replacingOccurrences(of: apiKey, with: "[REDACTED]"))
+            let content = try RadioResponseParser.content(Requests.json(data))
+            guard !content.isEmpty else { throw PlayerError.message("AI 接口没有返回推荐内容") }
+            return try RadioDjPrompt.parse(content)
+        } catch {
+            RadioPromptLog.write(id: auditID, phase: "error", body: String(describing: type(of: error)))
+            throw error
+        }
     }
     func candidates(settings: RecommendationSettings, apiKey: String, request: RadioRequest) async throws -> [RadioCandidate] {
         guard settings.isComplete(apiKey: apiKey) else { return [] }
@@ -192,6 +228,6 @@ struct RadioAICandidates: RadioCandidateSource {
         let shortlist = Array(liked.prefix(12))
         let offset = request.avoidTrackIds.count % max(1, shortlist.count)
         let rotated = Array(shortlist.dropFirst(offset)) + Array(shortlist.prefix(offset))
-        return Array((Array(recent.prefix(1)) + Array(seedArtists.prefix(2)) + rotated).orderedUnique.prefix(8))
+        return Array(((request.tasteProfile.memory?.recentSearchQueries(now: RadioClock.nowMs) ?? []) + Array(recent.prefix(1)) + Array(seedArtists.prefix(2)) + rotated).orderedUnique.prefix(8))
     }
 }

@@ -2,20 +2,89 @@ import Foundation
 
 /// Deterministic port of Android's planner, seed selector, scorer and queue composer.
 public enum RadioRules {
-    public static func plan(favorites: [Track], history: RadioHistorySnapshot, session: RadioSession) -> RadioRequest {
-        let recentScore = history.events.suffix(5).reduce(0) { $0 + ($1.type.isPositive ? $1.type.weight : -$1.type.weight) }
+    public static func plan(favorites: [Track], history: RadioHistorySnapshot, session: RadioSession, includeSessionExclusions: Bool = false) -> RadioRequest {
+        let context = history.listeningContext
+        let sessionEvents = history.events.filter { $0.timestampMs >= session.startedAtMs }
+        let scoringEvents = includeSessionExclusions ? sessionEvents : history.events
+        let recentScore = scoringEvents.suffix(5).reduce(0) { $0 + ($1.type.isPositive ? $1.type.weight : -$1.type.weight) }
         let boundary: RadioBoundary
-        if recentScore <= -4 || history.events.suffix(3).filter({ $0.type == .strongNegative }).count >= 2 { boundary = .recovering }
-        else if history.events.last?.type == .strongPositive || history.events.last?.type == .replayPositive { boundary = .expanding }
-        else { boundary = .balanced }
-        return RadioRequest(boundaryState: boundary, waveTargets: boundary.targets,
-            favoriteSeeds: seeds(favorites: favorites, history: history, session: session),
+        if session.consecutiveEarlySkips >= 2 || recentScore <= -4 || scoringEvents.suffix(3).filter({ $0.type == .strongNegative }).count >= 2 {
+            boundary = .recovering
+        } else if context.steer?.prefersNovelty == true || scoringEvents.last?.type == .strongPositive || scoringEvents.last?.type == .replayPositive {
+            boundary = .expanding
+        } else {
+            boundary = .balanced
+        }
+
+        let favoriteSeeds = seeds(favorites: favorites, history: history, session: session)
+        var avoidIds = Set(session.queuedRecommendations.map { $0.track.id }).union(session.unavailableTrackIds)
+        if includeSessionExclusions {
+            avoidIds.formUnion(session.skippedTrackIds)
+            avoidIds.formUnion(session.playedTrackIds)
+            avoidIds.formUnion(session.discardedTrackIds)
+        }
+
+        return RadioRequest(
+            boundaryState: boundary,
+            waveTargets: boundary.targets,
+            favoriteSeeds: favoriteSeeds,
             positiveTrackIds: history.positiveTrackIds.union(session.favoritedTrackIds),
             negativeTrackIds: history.negativeTrackIds,
-            avoidTrackIds: Set(session.queuedRecommendations.map { $0.track.id }).union(session.playedTrackIds)
-                .union(session.unavailableTrackIds).union(history.recentTrackIds.prefix(15)),
-            avoidArtistKeys: Set(history.recentArtistKeys.prefix(3)), positiveArtistKeys: history.positiveArtistKeys,
-            negativeArtistKeys: history.negativeArtistKeys, avoidTrackKeys: Set(history.recentTrackKeys.prefix(15)), tasteProfile: history.tasteProfile, sessionFeedback: Array(history.events.filter { $0.timestampMs >= session.startedAtMs }.suffix(12)))
+            avoidTrackIds: avoidIds,
+            avoidArtistKeys: Set(history.recentArtistKeys.prefix(3)),
+            positiveArtistKeys: history.positiveArtistKeys,
+            negativeArtistKeys: history.negativeArtistKeys,
+            avoidTrackKeys: Set(session.queuedRecommendations.map { $0.track.radioStableKey }),
+            tasteProfile: history.tasteProfile,
+            sessionFeedback: Array(sessionEvents.suffix(12)),
+            artistEvidence: artistEvidence(history.events),
+            nowMs: history.evaluatedAtMs,
+            context: context,
+            similarSeeds: buildSimilarSeeds(context: context, favorites: favorites, favoriteSeeds: favoriteSeeds, session: session),
+            rejectedArtistKeys: session.rejectedArtistKeys.union(context.coldArtistKeys),
+            consecutiveEarlySkips: session.consecutiveEarlySkips,
+            sessionPlayedCount: session.playedTrackIds.count,
+            favoriteKeys: Set(favorites.map(\.radioBaseKey)),
+            favoriteSample: sampleFavorites(favorites: favorites, seeds: favoriteSeeds)
+        )
+    }
+
+    private static func buildSimilarSeeds(context: RadioListeningContext, favorites: [Track], favoriteSeeds: [Track], session: RadioSession) -> [Track] {
+        var favoritesByKey: [String: Track] = [:]
+        for fav in favorites { favoritesByKey[fav.radioBaseKey] = fav }
+        let rejected = session.rejectedArtistKeys.union(context.coldArtistKeys)
+        var seenRecentArtists = Set<String>()
+        let recent = context.recentCompletions.compactMap { completion -> Track? in
+            guard !rejected.contains(completion.artistKey) else { return nil }
+            if let fav = favoritesByKey[completion.key] { return fav }
+            if let id = context.trackIdsByKey[completion.key] {
+                let source: TrackSource = id.hasPrefix("kuwo:") ? .kuwo : .netease
+                let prefix = "\(source.rawValue):"
+                let sourceId = id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : id
+                return Track(source: source, sourceId: sourceId, title: completion.title, artist: completion.artist)
+            }
+            return nil
+        }.filter { $0.source == .netease && seenRecentArtists.insert(radioPrimaryArtistKey($0.artist)).inserted }
+
+        var seenIds = Set<String>()
+        let combined = Array(recent.prefix(2)) + favoriteSeeds.filter { !rejected.contains(radioPrimaryArtistKey($0.artist)) }
+        return Array(combined.filter { seenIds.insert($0.id).inserted }.prefix(3))
+    }
+
+    private static func sampleFavorites(favorites: [Track], seeds: [Track]) -> [Track] {
+        var seen = Set<String>()
+        return Array((seeds + Array(favorites.prefix(12))).filter { seen.insert($0.id).inserted }.prefix(14))
+    }
+
+    private static func artistEvidence(_ events: [RadioFeedbackEvent]) -> String {
+        Dictionary(grouping: events, by: \.artistKey).values.sorted { ($0.map(\.timestampMs).max() ?? 0) > ($1.map(\.timestampMs).max() ?? 0) }.prefix(20).compactMap { group in
+            guard let latest = group.max(by: { $0.timestampMs < $1.timestampMs }) else { return nil }
+            let distinct = Dictionary(grouping: group, by: \.trackId).values.compactMap { $0.max(by: { $0.timestampMs < $1.timestampMs }) }
+            let skips = distinct.filter { $0.type == .mildNegative }.count
+            let dislikes = distinct.filter { $0.type == .strongNegative }.count
+            let positives = distinct.filter { $0.type.isPositive }.count
+            return "\(latest.artistKey) | 不同歌曲：普通跳过=\(skips) 明确不喜欢=\(dislikes) 正向=\(positives) | 最近=\(latest.type.rawValue) \(latest.title) timestampMs=\(latest.timestampMs)"
+        }.joined(separator: "\n")
     }
 
     public static func seeds(favorites: [Track], history: RadioHistorySnapshot, session: RadioSession, maximum: Int = 3) -> [Track] {
@@ -78,12 +147,14 @@ public enum RadioRules {
             let negative = request.negativeArtistKeys.contains(artist) ? 25 : 0
             let recent = request.avoidArtistKeys.contains(artist) ? 20 : 0
             let taste = request.tasteProfile.artists.first { $0.key == artist }?.netScore ?? 0
-            let contextual = request.sessionFeedback.filter { $0.artistKey == artist }.suffix(3).reduce(0) {
+            let preference = request.tasteProfile.preference(for: track, now: request.nowMs)
+            let contextual = request.tasteProfile.memory != nil ? 0 : request.sessionFeedback.filter { $0.artistKey == artist }.suffix(3).reduce(0) {
                 $0 + ($1.type == .strongNegative ? -12 : ($1.type == .mildNegative ? 0 : $1.type.weight * 6))
             }
             let modelScore = first.retrievalSources.contains("deepseek-ranked") ? max(0, 120 - first.sourceRank * 10) : 0
             let songPenalty = request.tasteProfile.tracks.contains { !$0.positive && $0.key == key } ? 5 : 0
-            first.score = modelScore + contextual - songPenalty + seedScore + multiSeed + sources + metadata + positive + min(10, max(-10, taste)) * 2 - negative - recent
+            first.score = preference.adjustment + modelScore + contextual - songPenalty + seedScore + multiSeed + sources + metadata + positive + min(10, max(-10, taste)) * 2 - negative - (request.tasteProfile.memory == nil ? recent : 0)
+            first.intentScore = Int(preference.intent)
             first.stableKey = key
             return first
         }.sorted(by: rankBefore)
@@ -100,28 +171,22 @@ public enum RadioRules {
                 && seen.insert($0.stableKey.isEmpty ? $0.recommendation.track.radioQueueKey : $0.stableKey).inserted
         }.sorted(by: rankBefore)
         var selected: [RadioResolvedCandidate] = []
-        var seedCounts: [String: Int] = [:]
         while !remaining.isEmpty && selected.count < maxCount {
-            let minScore = (remaining.map(\.score).max() ?? 0) - 25
-            let minSeedCount = remaining.flatMap(\.matchedSeedIds).map { seedCounts[$0, default: 0] }.min()
-            let balance = minSeedCount.map { count in remaining.contains { candidate in
-                candidate.score >= minScore && candidate.matchedSeedIds.contains { seedCounts[$0, default: 0] == count }
-            } } ?? false
-            func covers(_ candidate: RadioResolvedCandidate) -> Bool {
-                !balance || (candidate.score >= minScore && candidate.matchedSeedIds.contains { seedCounts[$0, default: 0] == minSeedCount })
-            }
-            let strict = remaining.firstIndex { candidate in
+            func adjusted(_ candidate: RadioResolvedCandidate) -> Int {
                 let artist = candidate.recommendation.track.artist.radioArtistKey
-                return (artist.isEmpty || !recentArtists.suffix(2).contains(artist)) &&
-                    (selected.count >= 3 || candidate.bucket != .surprise) && covers(candidate)
+                let repetitions = recentArtists.suffix(4).filter { !$0.isEmpty && $0 == artist }.count
+                let diversity = repetitions * (24 - min(18, max(0, candidate.intentScore)))
+                let transition = selected.count < 3 && candidate.bucket == .surprise ? 12 : 0
+                let covered = candidate.matchedSeedIds.filter { seed in selected.contains { $0.matchedSeedIds.contains(seed) } }.count
+                return candidate.score - diversity - transition - covered * 8
             }
-            let relaxed = selected.count < 3 ? remaining.firstIndex { $0.bucket != .surprise && covers($0) } : nil
-            let candidate = remaining.remove(at: strict ?? relaxed ?? 0)
+            let index = remaining.indices.reduce(0) { adjusted(remaining[$1]) > adjusted(remaining[$0]) ? $1 : $0 }
+            let candidate = remaining.remove(at: index)
             selected.append(candidate)
-            for seed in candidate.matchedSeedIds { seedCounts[seed, default: 0] += 1 }
             let artist = candidate.recommendation.track.artist.radioArtistKey
             if !artist.isEmpty { recentArtists.append(artist) }
         }
+
         return selected
     }
 

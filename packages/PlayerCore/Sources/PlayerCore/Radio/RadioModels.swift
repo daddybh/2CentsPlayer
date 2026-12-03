@@ -37,12 +37,49 @@ public struct RadioFeedbackEvent: Codable, Equatable, Sendable {
     public var timestampMs: Int64
     public var title: String
     public var artist: String
-    public init(trackId: String, artistKey: String, type: RadioFeedbackType, timestampMs: Int64, title: String = "", artist: String = "") {
+    public var positionMs: Int64?
+    public var durationMs: Int64?
+    public var observedPlayedMs: Int64?
+    public var origin: String
+
+    private enum CodingKeys: String, CodingKey {
+        case trackId, artistKey, type, timestampMs, title, artist, positionMs, durationMs, observedPlayedMs, origin
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        trackId = try container.decode(String.self, forKey: .trackId)
+        artistKey = try container.decode(String.self, forKey: .artistKey)
+        type = try container.decode(RadioFeedbackType.self, forKey: .type)
+        timestampMs = try container.decode(Int64.self, forKey: .timestampMs)
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        artist = try container.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        positionMs = try container.decodeIfPresent(Int64.self, forKey: .positionMs)
+        durationMs = try container.decodeIfPresent(Int64.self, forKey: .durationMs)
+        observedPlayedMs = try container.decodeIfPresent(Int64.self, forKey: .observedPlayedMs)
+        origin = try container.decodeIfPresent(String.self, forKey: .origin) ?? "unknown"
+    }
+
+    public init(
+        trackId: String,
+        artistKey: String,
+        type: RadioFeedbackType,
+        timestampMs: Int64,
+        title: String = "",
+        artist: String = "",
+        positionMs: Int64? = nil,
+        durationMs: Int64? = nil,
+        observedPlayedMs: Int64? = nil,
+        origin: String = "unknown"
+    ) {
         self.trackId = trackId; self.artistKey = artistKey; self.type = type; self.timestampMs = timestampMs
         self.title = title; self.artist = artist
+        self.positionMs = positionMs; self.durationMs = durationMs; self.observedPlayedMs = observedPlayedMs
+        self.origin = origin
     }
-    public init(track: Track, type: RadioFeedbackType, now: Int64) {
-        self.init(trackId: track.id, artistKey: track.artist.radioArtistKey, type: type, timestampMs: now, title: track.title, artist: track.artist)
+
+    public init(track: Track, type: RadioFeedbackType, now: Int64, positionMs: Int64? = nil, durationMs: Int64? = nil, observedPlayedMs: Int64? = nil, origin: String = "unknown") {
+        self.init(trackId: track.id, artistKey: track.artist.radioArtistKey, type: type, timestampMs: now, title: track.title, artist: track.artist, positionMs: positionMs, durationMs: durationMs, observedPlayedMs: observedPlayedMs, origin: origin)
     }
 }
 
@@ -53,9 +90,27 @@ public struct RadioExposure: Codable, Equatable, Sendable {
     public var stableTrackKey: String
     public var title: String
     public var artist: String
-    public init(track: Track, now: Int64) {
+    public var source: String
+
+    private enum CodingKeys: String, CodingKey {
+        case trackId, artistKey, timestampMs, stableTrackKey, title, artist, source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        trackId = try container.decode(String.self, forKey: .trackId)
+        artistKey = try container.decode(String.self, forKey: .artistKey)
+        timestampMs = try container.decode(Int64.self, forKey: .timestampMs)
+        stableTrackKey = try container.decodeIfPresent(String.self, forKey: .stableTrackKey) ?? ""
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        artist = try container.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        source = try container.decodeIfPresent(String.self, forKey: .source) ?? "radio"
+    }
+
+    public init(track: Track, now: Int64, source: String = "radio") {
         trackId = track.id; artistKey = track.artist.radioArtistKey; timestampMs = now
         stableTrackKey = track.radioStableKey; title = track.title; artist = track.artist
+        self.source = source
     }
 }
 
@@ -82,10 +137,12 @@ public struct TasteProfile: Codable, Equatable, Sendable {
     public var artists: [TasteArtist] = []
     public var tracks: [TasteTrack] = []
     public var updatedAtMs: Int64 = 0
+    public var memory: PreferenceMemory?
     public init() {}
 }
 
 public struct RadioHistorySnapshot: Sendable {
+    public var evaluatedAtMs: Int64 = RadioClock.nowMs
     public var events: [RadioFeedbackEvent] = []
     public var positiveTrackIds: Set<String> = []
     public var negativeTrackIds: Set<String> = []
@@ -95,7 +152,11 @@ public struct RadioHistorySnapshot: Sendable {
     public var recentTrackKeys: [String] = []
     public var recentArtistKeys: [String] = []
     public var tasteProfile = TasteProfile()
-    public init() {}
+    public var listeningContext = RadioListeningContext()
+    public init(evaluatedAtMs: Int64 = RadioClock.nowMs, listeningContext: RadioListeningContext? = nil) {
+        self.evaluatedAtMs = evaluatedAtMs
+        self.listeningContext = listeningContext ?? RadioListeningContext(nowMs: evaluatedAtMs)
+    }
 }
 
 public struct RadioRecommendation: Codable, Equatable, Sendable {
@@ -122,6 +183,7 @@ public struct RadioResolvedCandidate: Sendable {
     public var bucket: RadioBucket
     public var matchedSeedIds: Set<String> = []
     public var retrievalSources: Set<String> = []
+    public var intentScore = 0
     public var score = 0
     public var stableKey = ""
     public var sourceRank = Int.max
@@ -146,8 +208,49 @@ public struct RadioSession: Codable, Sendable {
     public var consecutiveLowYieldCount = 0
     public var usedSeedIds: [String] = []
     public var recentSeedIds: [String] = []
-    public init(sessionId: String = UUID().uuidString, recentSeedIds: [String] = []) {
-        self.sessionId = sessionId; self.recentSeedIds = recentSeedIds; usedSeedIds = recentSeedIds
+    /// 本次电台连续早跳次数；≥2 时视为方向不对，立即换方向。
+    public var consecutiveEarlySkips: Int = 0
+    /// 本次电台中被连续早跳的歌手，换方向时避开。
+    public var rejectedArtistKeys: Set<String> = []
+    public var earlySkipsByArtist: [String: Int] = [:]
+    /// 换方向时作废、从未播放的推荐；本次电台内不再推回来。
+    public var discardedTrackIds: Set<String> = []
+    /// 模型对用户此刻诉求的概括，展示给用户。
+    public var intentLabel: String = ""
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId, queuedRecommendations, playedTrackIds, skippedTrackIds, unavailableTrackIds, favoritedTrackIds
+        case startedAtMs, boundaryState, statusLabel, isLoadingMore, lastAutoAppendRemainingCount, nextAutoRetryAtMs
+        case consecutiveLowYieldCount, usedSeedIds, recentSeedIds, consecutiveEarlySkips, rejectedArtistKeys
+        case earlySkipsByArtist, discardedTrackIds, intentLabel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decode(String.self, forKey: .sessionId)
+        queuedRecommendations = try container.decodeIfPresent([RadioRecommendation].self, forKey: .queuedRecommendations) ?? []
+        playedTrackIds = try container.decodeIfPresent(Set<String>.self, forKey: .playedTrackIds) ?? []
+        skippedTrackIds = try container.decodeIfPresent(Set<String>.self, forKey: .skippedTrackIds) ?? []
+        unavailableTrackIds = try container.decodeIfPresent(Set<String>.self, forKey: .unavailableTrackIds) ?? []
+        favoritedTrackIds = try container.decodeIfPresent(Set<String>.self, forKey: .favoritedTrackIds) ?? []
+        startedAtMs = try container.decodeIfPresent(Int64.self, forKey: .startedAtMs) ?? RadioClock.nowMs
+        boundaryState = try container.decodeIfPresent(RadioBoundary.self, forKey: .boundaryState) ?? .balanced
+        statusLabel = try container.decodeIfPresent(String.self, forKey: .statusLabel) ?? "探索中"
+        isLoadingMore = try container.decodeIfPresent(Bool.self, forKey: .isLoadingMore) ?? false
+        lastAutoAppendRemainingCount = try container.decodeIfPresent(Int.self, forKey: .lastAutoAppendRemainingCount) ?? -1
+        nextAutoRetryAtMs = try container.decodeIfPresent(Int64.self, forKey: .nextAutoRetryAtMs) ?? 0
+        consecutiveLowYieldCount = try container.decodeIfPresent(Int.self, forKey: .consecutiveLowYieldCount) ?? 0
+        usedSeedIds = try container.decodeIfPresent([String].self, forKey: .usedSeedIds) ?? []
+        recentSeedIds = try container.decodeIfPresent([String].self, forKey: .recentSeedIds) ?? []
+        consecutiveEarlySkips = try container.decodeIfPresent(Int.self, forKey: .consecutiveEarlySkips) ?? 0
+        rejectedArtistKeys = try container.decodeIfPresent(Set<String>.self, forKey: .rejectedArtistKeys) ?? []
+        earlySkipsByArtist = try container.decodeIfPresent([String: Int].self, forKey: .earlySkipsByArtist) ?? [:]
+        discardedTrackIds = try container.decodeIfPresent(Set<String>.self, forKey: .discardedTrackIds) ?? []
+        intentLabel = try container.decodeIfPresent(String.self, forKey: .intentLabel) ?? ""
+    }
+
+    public init(sessionId: String = UUID().uuidString, recentSeedIds: [String] = [], startedAtMs: Int64 = RadioClock.nowMs) {
+        self.sessionId = sessionId; self.recentSeedIds = recentSeedIds; usedSeedIds = recentSeedIds; self.startedAtMs = startedAtMs
     }
     public var excludedIds: Set<String> { playedTrackIds.union(skippedTrackIds).union(unavailableTrackIds) }
     public func remaining(currentId: String?) -> Int {
@@ -171,6 +274,15 @@ public struct RadioRequest: Sendable {
     public var avoidTrackKeys: Set<String>
     public var tasteProfile: TasteProfile
     public var sessionFeedback: [RadioFeedbackEvent] = []
+    public var artistEvidence: String = ""
+    public var nowMs: Int64 = RadioClock.nowMs
+    public var context: RadioListeningContext = RadioListeningContext()
+    public var similarSeeds: [Track] = []
+    public var rejectedArtistKeys: Set<String> = []
+    public var consecutiveEarlySkips: Int = 0
+    public var sessionPlayedCount: Int = 0
+    public var favoriteKeys: Set<String> = []
+    public var favoriteSample: [Track] = []
 }
 
 public enum RadioFeedback {

@@ -55,7 +55,8 @@ class RadioCandidateScorer {
                     ?.let { stat -> ((stat.positiveScore - stat.negativeScore).coerceIn(-10, 10)) * 2 }
                     ?: 0
 
-                val sessionScore = request.sessionFeedback.filter { it.artistKey == artist }
+                val preference = request.tasteProfile.preferenceFor(track, request.nowMs)
+                val sessionScore = if (request.tasteProfile.memory != null) 0 else request.sessionFeedback.filter { it.artistKey == artist }
                     .takeLast(3).sumOf { if (it.type == RadioFeedbackType.STRONG_NEGATIVE) -12
                         else if (it.type == RadioFeedbackType.MILD_NEGATIVE) 0 else it.type.tasteWeight() * 6 }
                 val modelScore = if ("deepseek-ranked" in retrievalSources) (120 - sourceRank * 10).coerceAtLeast(0) else 0
@@ -64,15 +65,16 @@ class RadioCandidateScorer {
                     matchedSeedIds = matchedSeedIds,
                     retrievalSources = retrievalSources,
                     sourceRank = sourceRank,
-                    score = modelScore + sessionScore - songPenalty + seedScore +
+                    score = preference.adjustment + modelScore + sessionScore - songPenalty + seedScore +
                         multiSeedScore +
                         positiveArtistScore +
                         extraSourceScore +
                         metadataScore +
                         tasteScore -
                         negativeArtistPenalty -
-                        recentArtistPenalty,
+                        (if (request.tasteProfile.memory == null) recentArtistPenalty else 0),
                     stableKey = stableKey,
+                    intentScore = preference.intent.toInt(),
                 )
             }
             .sortedWith(

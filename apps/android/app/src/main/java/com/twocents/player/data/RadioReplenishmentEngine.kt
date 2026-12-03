@@ -1,12 +1,11 @@
 package com.twocents.player.data
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 data class RadioReplenishmentResult(
     val appendedRecommendations: List<AiRecommendedTrack>,
@@ -15,19 +14,24 @@ data class RadioReplenishmentResult(
     val exposedSeedIds: List<String> = emptyList(),
 )
 
+/**
+ * 电台 v3 补歌流程（每轮最多 1 次模型调用）：
+ *
+ * 1. 规划：此刻上下文（跨来源最近收听、早跳、搜索、明确诉求）+ 本次电台反应；
+ * 2. 召回：围绕此刻多路并行召回真实曲库歌曲；
+ * 3. 本地约束与预排序：去掉近期听过/跳过/放不了/被排斥歌手，压缩到 ~40 首；
+ * 4. DJ 模型：一次调用理解诉求并排出播放顺序（可补 ≤3 首池外歌，需搜索确认）；
+ * 5. 组批：同批同歌手 ≤2 且不相邻；模型失败/超时/未配置时直接用本地排序。
+ *
+ * 首播（preferFastStart）不等模型：本地排序立即给出前 2 首，随后由预取触发模型补歌。
+ */
 class RadioReplenishmentEngine(
-    private val candidateSource: RadioCandidateSource,
+    private val retriever: RadioCandidateRetriever,
     private val trackLookup: RadioTrackLookup,
-    private val fastCandidateSource: RadioCandidateSource? = null,
+    private val dj: RadioDj? = null,
     private val planner: RadioRecommendationPlanner = RadioRecommendationPlanner(),
-    private val composer: RadioQueueComposer = RadioQueueComposer(),
-    private val scorer: RadioCandidateScorer = RadioCandidateScorer(),
+    private val ranker: RadioCandidateRanker = RadioCandidateRanker(),
     private val logger: RadioDiagnosticLogger = NoOpRadioDiagnosticLogger,
-    /**
-     * true  = DeepSeek(AI) 优先：第 0 轮先调 AI，产出不足再回退快速源；
-     * false = 原策略：快速源优先，AI 兜底。
-     */
-    private val aiFirst: Boolean = false,
 ) {
     suspend fun replenish(
         settings: AiServiceConfig,
@@ -38,281 +42,155 @@ class RadioReplenishmentEngine(
         preferFastStart: Boolean = false,
         requestTransform: (RadioRecommendationRequest) -> RadioRecommendationRequest = { it },
     ): RadioReplenishmentResult {
-        val replenishStart = System.currentTimeMillis()
-        logger.debug("═══ replenish START ═══ minAppend=$minimumRequiredAppend, hasFastSource=${fastCandidateSource != null}, hasAi=${settings.isComplete}")
-        var attempts = 0
-        var aiRequestCount = 0
-        var workingSession = session
-        var suggestionCount = 0
-        var appended = emptyList<RadioResolvedCandidate>()
-        val exposedSeedIds = mutableListOf<String>()
-        val maximumAppend = maxOf(MAX_APPEND_PER_REPLENISH, minimumRequiredAppend)
-
-        while (attempts < MAX_ATTEMPTS && appended.size < minimumRequiredAppend) {
-            currentCoroutineContext().ensureActive()
-            val attemptStart = System.currentTimeMillis()
-            logger.debug("--- attempt #$attempts START ---")
-            val planningSession = workingSession.copy(
-                queuedRecommendations = workingSession.queuedRecommendations + appended.map { it.recommendation },
-            )
-            val plannedRequest = planner.buildRequest(favorites, history, planningSession)
-            val request = if (attempts > 0) {
-                plannedRequest.copy(
-                    boundaryState = RadioBoundaryState.RECOVERING,
-                    waveTargets = RadioWaveTargets(5, 1, 0),
-                )
-            } else {
-                requestTransform(plannedRequest)
-            }
-            val selectedSeedIds = request.favoriteSeeds.map(Track::id)
-            selectedSeedIds.forEach { seedId ->
-                exposedSeedIds.remove(seedId)
-                exposedSeedIds += seedId
-            }
-            workingSession = workingSession.copy(
-                boundaryState = request.boundaryState,
-                statusLabel = request.boundaryState.statusLabel(),
-                usedSeedIds = workingSession.usedSeedIds + selectedSeedIds,
-                recentSeedIds = updateRecentSeedIds(
-                    existing = workingSession.recentSeedIds
-                        .ifEmpty { workingSession.usedSeedIds.toList() },
-                    exposed = selectedSeedIds,
-                ),
-            )
-            logger.debug(
-                "  [种子] " + request.favoriteSeeds.joinToString(" | ") { seed ->
-                    "${seed.title} - ${seed.artist} (${seed.id})"
-                }.ifBlank { "无可用种子" },
-            )
-
-            val fastAttemptLimit = if (settings.isComplete) {
-                1
-            } else {
-                MAX_ATTEMPTS
-            }
-            // aiFirst 时：第 0 轮让给 AI，第 1 轮起改用快速源（AI 无产出时的兜底）。
-            val useFastSource = fastCandidateSource != null && when {
-                preferFastStart -> attempts == 0 || !settings.isComplete || aiRequestCount >= MAX_AI_REQUESTS_PER_REPLENISH
-                aiFirst && settings.isComplete -> attempts > 0
-                else -> attempts < fastAttemptLimit
-            }
-
-            val candidateStart = System.currentTimeMillis()
-            val suggestions = if (useFastSource) {
-                logger.debug("  [候选] 尝试快速源...")
-                val fastStart = System.currentTimeMillis()
-                val fastResult = try {
-                    fastCandidateSource!!.requestRadioCandidates(settings, request)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    logger.debug("  [候选] 快速源失败: ${error.message}")
-                    emptyList()
-                }
-                val fastMs = System.currentTimeMillis() - fastStart
-                logger.debug("  [候选] 快速源返回 ${fastResult.size} 条 (${fastMs}ms)")
-                fastResult
-            } else if (!settings.isComplete || aiRequestCount >= MAX_AI_REQUESTS_PER_REPLENISH) {
-                emptyList()
-            } else {
-                logger.debug("  [候选] 使用 AI 源 (attempt=$attempts)...")
-                val aiStart = System.currentTimeMillis()
-                aiRequestCount += 1
-                val result = try {
-                    candidateSource.requestRadioCandidates(settings, request)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    logger.debug("  [候选] AI 源失败: ${error.message}")
-                    emptyList()
-                }
-                val aiMs = System.currentTimeMillis() - aiStart
-                logger.debug("  [候选] AI 源返回 ${result.size} 条 (${aiMs}ms)")
-                result
-            }
-            val candidateMs = System.currentTimeMillis() - candidateStart
-            logger.debug("  [候选] 总耗时 ${candidateMs}ms, 共 ${suggestions.size} 条建议")
-            suggestionCount += suggestions.size
-
-            val existingQueue = workingSession.queuedRecommendations + appended.map { it.recommendation }
-            val resolveStart = System.currentTimeMillis()
-            val newlyAppended = if (minimumRequiredAppend <= 1) {
-                logger.debug("  [解析] 快速启动模式 (min=1)")
-                resolveFastStartCandidates(
-                    suggestions = suggestions,
-                    request = request,
-                    existingQueue = existingQueue,
-                    boundaryState = workingSession.boundaryState,
-                )
-            } else {
-                logger.debug("  [解析] 批量匹配模式 (${suggestions.size} 条)")
-                val matchStart = System.currentTimeMillis()
-                val matchedCandidates = coroutineScope {
-                    suggestions.mapIndexed { sourceRank, suggestion ->
-                        async(Dispatchers.IO) {
-                            val matchedTrack = suggestion.resolvedTrack ?: trackLookup.findBestMatchTrack(
-                                title = suggestion.title,
-                                artist = suggestion.artist,
-                            ) ?: return@async null
-
-                            RadioResolvedCandidate(
-                                recommendation = AiRecommendedTrack(
-                                    track = matchedTrack,
-                                    reason = suggestion.reason,
-                                ),
-                                bucket = suggestion.bucket,
-                                matchedSeedIds = suggestion.matchedSeedIds,
-                                retrievalSources = suggestion.retrievalSources,
-                                sourceRank = sourceRank,
-                            )
-                        }
-                    }.awaitAll().filterNotNull()
-                }
-                val matchMs = System.currentTimeMillis() - matchStart
-                logger.debug("  [解析] 匹配到 ${matchedCandidates.size} 首 (${matchMs}ms), 跳过播放地址解析（延迟到播放时）")
-
-                composer.compose(
-                    existingQueue = existingQueue,
-                    candidates = scorer.score(matchedCandidates, request),
-                    boundaryState = workingSession.boundaryState,
-                )
-            }
-            val resolveMs = System.currentTimeMillis() - resolveStart
-            val attemptMs = System.currentTimeMillis() - attemptStart
-            logger.debug("--- attempt #$attempts END --- 新增 ${newlyAppended.size} 首, 解析 ${resolveMs}ms, 本轮总计 ${attemptMs}ms")
-            val accepted = newlyAppended.take(
-                (maximumAppend - appended.size).coerceAtLeast(0),
-            )
-            accepted.forEach { candidate ->
-                val seedLabels = request.favoriteSeeds
-                    .filter { it.id in candidate.matchedSeedIds }
-                    .joinToString("/") { it.title }
-                    .ifBlank { "-" }
-                logger.debug(
-                    "  [入队] ${candidate.recommendation.track.title} - " +
-                        "${candidate.recommendation.track.artist} | " +
-                        "score=${candidate.score}, bucket=${candidate.bucket}, " +
-                        "seeds=$seedLabels, " +
-                        "sources=${candidate.retrievalSources.joinToString("/").ifBlank { "-" }}",
-                )
-            }
-            appended = appended + accepted
-
-            if (appended.size >= minimumRequiredAppend) {
-                break
-            }
-
-            val nextAttempt = attempts + 1
-            val canRetryFastSource = fastCandidateSource != null && if (aiFirst && settings.isComplete) {
-                nextAttempt < MAX_ATTEMPTS
-            } else {
-                nextAttempt < fastAttemptLimit
-            }
-            val canTryAiSource = settings.isComplete &&
-                aiRequestCount < MAX_AI_REQUESTS_PER_REPLENISH &&
-                nextAttempt < MAX_ATTEMPTS
-            workingSession = workingSession.copy(
-                boundaryState = RadioBoundaryState.RECOVERING,
-                statusLabel = RadioBoundaryState.RECOVERING.statusLabel(),
-                consecutiveLowYieldCount = workingSession.consecutiveLowYieldCount + 1,
-            )
-            if (!canRetryFastSource && !canTryAiSource) {
-                break
-            }
-            attempts += 1
-        }
-
-        val totalMs = System.currentTimeMillis() - replenishStart
-        logger.debug("═══ replenish END ═══ appended=${appended.size}, suggestions=$suggestionCount, attempts=${attempts+1}, aiRequests=$aiRequestCount, 总耗时 ${totalMs}ms")
-
-        val nextQueue = workingSession.queuedRecommendations + appended.map { it.recommendation }
-
-        return RadioReplenishmentResult(
-            appendedRecommendations = appended.map { it.recommendation },
-            suggestionCount = suggestionCount,
-            updatedSession = workingSession.copy(
-                queuedRecommendations = nextQueue,
-                statusLabel = if (
-                    appended.isEmpty() &&
-                    workingSession.statusLabel == RadioBoundaryState.RECOVERING.statusLabel()
-                ) {
-                    RadioBoundaryState.RECOVERING.statusLabel()
-                } else {
-                    workingSession.statusLabel
-                },
-            ),
-            exposedSeedIds = exposedSeedIds,
-        )
-    }
-
-    private fun updateRecentSeedIds(
-        existing: List<String>,
-        exposed: List<String>,
-    ): List<String> {
-        if (exposed.isEmpty()) return existing.takeLast(MAX_RECENT_SEEDS)
-        val exposedSet = exposed.toSet()
-        return (existing.filterNot { it in exposedSet } + exposed)
-            .takeLast(MAX_RECENT_SEEDS)
-    }
-
-    private fun RadioBoundaryState.statusLabel(): String {
-        return when (this) {
-            RadioBoundaryState.BALANCED -> "探索中"
-            RadioBoundaryState.EXPANDING -> "正在扩圈"
-            RadioBoundaryState.RECOVERING -> "回到熟悉区"
-        }
-    }
-
-    private suspend fun resolveFastStartCandidates(
-        suggestions: List<AiSuggestedTrack>,
-        request: RadioRecommendationRequest,
-        existingQueue: List<AiRecommendedTrack>,
-        boundaryState: RadioBoundaryState,
-    ): List<RadioResolvedCandidate> {
-        val matchedCandidates = coroutineScope {
-            suggestions.mapIndexed { sourceRank, suggestion ->
-                async(Dispatchers.IO) {
-                    val matchedTrack = suggestion.resolvedTrack ?: trackLookup.findBestMatchTrack(
-                        title = suggestion.title,
-                        artist = suggestion.artist,
-                    ) ?: return@async null
-
-                    RadioResolvedCandidate(
-                        recommendation = AiRecommendedTrack(
-                            track = matchedTrack,
-                            reason = suggestion.reason,
-                        ),
-                        bucket = suggestion.bucket,
-                        matchedSeedIds = suggestion.matchedSeedIds,
-                        retrievalSources = suggestion.retrievalSources,
-                        sourceRank = sourceRank,
-                    )
-                }
-            }.awaitAll().filterNotNull()
-        }
-        val rankedCandidates = scorer.score(matchedCandidates, request)
-        val selected = composer.compose(
-            existingQueue = existingQueue,
-            candidates = rankedCandidates,
-            boundaryState = boundaryState,
-        )
-        val firstSelected = selected.firstOrNull() ?: return emptyList()
-
-        val selectedTrack = firstSelected.recommendation.track
+        val start = System.currentTimeMillis()
+        val request = requestTransform(planner.buildRequest(favorites, history, session))
+        val context = request.context
         logger.debug(
-            "  [快速启动] 比较 ${rankedCandidates.size} 首后选择: " +
-                "${selectedTrack.title} - ${selectedTrack.artist}, score=${firstSelected.score}, " +
-                "sourceRank=${firstSelected.sourceRank}, hasUrl=${selectedTrack.audioUrl.isNotBlank()}, " +
-                "保留候选=${selected.size}",
+            "═══ replenish v3 START ═══ steer=${context.steer?.label ?: "-"}, boundary=${request.boundaryState}, " +
+                "earlySkips=${request.consecutiveEarlySkips}, hotArtists=${context.hotArtistKeys}, " +
+                "rejected=${request.rejectedArtistKeys}, blocked=${context.blockedKeys.size}",
         )
-        return selected
+
+        val pool = retriever.retrieve(settings, request)
+        val ranked = ranker.rank(pool, request)
+        val retrieveMs = System.currentTimeMillis() - start
+        logger.debug("  [召回] 原始 ${pool.size} 首 → 约束后 ${ranked.size} 首 (${retrieveMs}ms)")
+
+        val fastStart = preferFastStart || minimumRequiredAppend <= 1
+        val batchSize = if (fastStart) START_BATCH else maxOf(BATCH_SIZE, minimumRequiredAppend)
+        val existingQueue = session.queuedRecommendations
+        val useModel = !fastStart && dj != null && settings.isComplete
+        var intent = ""
+        var suggestionCount = ranked.size
+        val ordered: List<Pair<RadioCandidate, String>> = if (useModel) {
+            val modelStart = System.currentTimeMillis()
+            val outcome = runCatching { pickWithModel(settings, request, ranked, batchSize) }
+                .onFailure { if (it is CancellationException) throw it }
+            val modelMs = System.currentTimeMillis() - modelStart
+            outcome.getOrNull()?.let { (result, picks) ->
+                intent = result.intent
+                suggestionCount = result.picks.size
+                logger.debug("  [DJ] intent=「${result.intent}」 picks=${result.picks.size} 有效=${picks.size} (${modelMs}ms)")
+                val pickedKeys = picks.mapTo(hashSetOf()) { it.first.key }
+                picks + ranked.filterNot { it.key in pickedKeys }.map { it to localReason(it, request) }
+            } ?: run {
+                logger.debug("  [DJ] 失败，使用本地排序: ${outcome.exceptionOrNull()?.message} (${modelMs}ms)")
+                ranked.map { it to localReason(it, request) }
+            }
+        } else {
+            ranked.map { it to localReason(it, request) }
+        }
+
+        val reasonsByKey = ordered.associate { it.first.key to it.second }
+        val selected = ranker.compose(ordered.map { it.first }, existingQueue, batchSize)
+        val appended = selected.map { candidate ->
+            AiRecommendedTrack(track = candidate.track, reason = reasonsByKey[candidate.key].orEmpty())
+        }
+        selected.forEach { candidate ->
+            logger.debug(
+                "  [入队] ${candidate.track.title} - ${candidate.track.artist} | score=${"%.1f".format(candidate.score)}, " +
+                    "sources=${candidate.sources.joinToString("/")}, ${candidate.familiarity}",
+            )
+        }
+
+        val steer = context.steer
+        val intentLabel = intent.ifBlank { session.intentLabel }
+        val statusLabel = when {
+            intent.isNotBlank() -> intent
+            steer != null -> "按「${steer.label}」挑选"
+            request.boundaryState == RadioBoundaryState.RECOVERING -> "换个方向试试"
+            session.intentLabel.isNotBlank() -> session.intentLabel
+            else -> request.boundaryState.statusLabel()
+        }
+        val seedIds = request.favoriteSeeds.map(Track::id)
+        val updatedSession = session.copy(
+            queuedRecommendations = existingQueue + appended,
+            boundaryState = request.boundaryState,
+            statusLabel = statusLabel,
+            intentLabel = intentLabel,
+            usedSeedIds = session.usedSeedIds + seedIds,
+            recentSeedIds = (session.recentSeedIds.filterNot { it in seedIds } + seedIds).takeLast(MAX_RECENT_SEEDS),
+            consecutiveLowYieldCount = if (appended.isEmpty()) session.consecutiveLowYieldCount + 1 else 0,
+        )
+        logger.debug("═══ replenish v3 END ═══ appended=${appended.size}, 总耗时 ${System.currentTimeMillis() - start}ms")
+        return RadioReplenishmentResult(
+            appendedRecommendations = appended,
+            suggestionCount = suggestionCount,
+            updatedSession = updatedSession,
+            exposedSeedIds = seedIds,
+        )
+    }
+
+    private suspend fun pickWithModel(
+        settings: AiServiceConfig,
+        request: RadioRecommendationRequest,
+        ranked: List<RadioCandidate>,
+        batchSize: Int,
+    ): Pair<RadioDjResult, List<Pair<RadioCandidate, String>>> {
+        val model = dj ?: error("no dj")
+        val shortlist = ranker.shortlist(ranked)
+        val maxOutOfPool = RadioDjPrompt.maxOutOfPool(request)
+        val system = RadioDjPrompt.system(batchSize + PICK_HEADROOM, maxOutOfPool)
+        val user = RadioDjPrompt.user(request, shortlist)
+        logger.debug("  [DJ] 候选 ${shortlist.size} 首, prompt ${system.length + user.length} 字")
+        val result = withContext(Dispatchers.IO) { model.pick(settings, system, user) }
+
+        val outOfPool = result.picks.filter { it.isOutOfPool }.take(maxOutOfPool)
+        val resolved = coroutineScope {
+            outOfPool.map { pick ->
+                async(Dispatchers.IO) { pick to runCatching { resolveOutOfPool(pick) }.getOrNull() }
+            }.awaitAll()
+        }.toMap()
+        val picks = result.picks.mapNotNull { pick ->
+            if (pick.isOutOfPool) {
+                val track = resolved[pick] ?: return@mapNotNull null
+                val candidate = RadioCandidate(track, setOf(RadioSources.MODEL), familiarity = "模型补充")
+                ranker.filter(listOf(candidate), request).firstOrNull()?.let { it to pick.reason }
+            } else {
+                val index = RadioDjPrompt.candidateIndex(pick.candidateId) ?: return@mapNotNull null
+                shortlist.getOrNull(index)?.let { it to pick.reason.ifBlank { localReason(it, request) } }
+            }
+        }.distinctBy { it.first.key }
+        return result to picks
+    }
+
+    private suspend fun resolveOutOfPool(pick: RadioDjPick): Track? {
+        val track = trackLookup.findBestMatchTrack(pick.title, pick.artist) ?: return null
+        val wantedTitle = pick.title.normalizedForMatch()
+        val gotTitle = track.title.normalizedForMatch()
+        val titleMatches = wantedTitle.isNotBlank() && (gotTitle == wantedTitle || gotTitle.startsWith(wantedTitle))
+        val wantedArtist = radioPrimaryArtistKey(pick.artist).normalizedForMatch()
+        val artistMatches = wantedArtist.isBlank() || track.artist.normalizedForMatch().contains(wantedArtist)
+        return track.takeIf { titleMatches && artistMatches }
+    }
+
+    private fun localReason(candidate: RadioCandidate, request: RadioRecommendationRequest): String {
+        val steer = request.context.steer
+        return when {
+            RadioSources.STEER in candidate.sources && steer != null -> "符合「${steer.label}」"
+            RadioSources.SIMILAR in candidate.sources && candidate.seedTitle.isNotBlank() -> "和《${candidate.seedTitle.take(12)}》气质相近"
+            RadioSources.SESSION_ARTIST in candidate.sources -> "你最近一直在听的歌手"
+            RadioSources.SEARCH in candidate.sources -> "接着你最近的搜索"
+            candidate.familiarity == "新歌手" -> "相邻风格的新声音"
+            RadioSources.LIKED_ARTIST in candidate.sources -> "你常听的歌手"
+            else -> "为你挑的下一首"
+        }
+    }
+
+    private fun String.normalizedForMatch(): String =
+        lowercase().substringBefore('(').substringBefore('（').filter(Char::isLetterOrDigit)
+
+    private fun RadioBoundaryState.statusLabel(): String = when (this) {
+        RadioBoundaryState.BALANCED -> "探索中"
+        RadioBoundaryState.EXPANDING -> "正在扩圈"
+        RadioBoundaryState.RECOVERING -> "回到熟悉区"
     }
 
     companion object {
-        const val MAX_ATTEMPTS: Int = 3
-        const val MAX_AI_REQUESTS_PER_REPLENISH: Int = 1
         const val MIN_SAFE_APPEND: Int = 4
-        private const val MAX_APPEND_PER_REPLENISH: Int = 6
-        private const val MAX_RECENT_SEEDS: Int = 9
+        const val BATCH_SIZE: Int = 5
+        const val START_BATCH: Int = 2
+        private const val PICK_HEADROOM = 3
+        private const val MAX_RECENT_SEEDS = 9
     }
 }

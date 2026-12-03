@@ -80,6 +80,13 @@ struct HomeView: View {
                         .background(RoomTheme.surface, in: RoundedRectangle(cornerRadius: 18))
                 }.buttonStyle(.plain).foregroundStyle(.secondary)
                 radioCard
+                if !player.favorites.isEmpty {
+                    RadioSteerBar(
+                        selectedLabel: player.radioSteerLabel,
+                        onSelect: { label in player.setRadioSteer(label: label) },
+                        onCustom: { text in player.setRadioSteer(label: nil, customText: text) }
+                    )
+                }
                 HStack {
                     Label("此刻流行", systemImage: "chart.line.uptrend.xyaxis").font(.title3.bold())
                     Spacer()
@@ -139,6 +146,68 @@ struct HomeView: View {
             }
             if player.radioActive { Button("关闭电台，继续当前歌曲") { player.stopRadio() }.font(.caption).frame(minHeight: 44) }
         }.roomCard()
+    }
+}
+
+struct RadioSteerBar: View {
+    let selectedLabel: String?
+    let onSelect: (String?) -> Void
+    let onCustom: (String) -> Void
+
+    @State private var isEditing = false
+    @State private var customInput = ""
+
+    private var presetLabels: [String] { RadioSteer.presets.map(\.label) }
+    private var activeCustomLabel: String? {
+        guard let selectedLabel, !presetLabels.contains(selectedLabel) else { return nil }
+        return selectedLabel
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("此刻想听")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip(label: "懂我", isSelected: selectedLabel == nil) {
+                        onSelect(nil)
+                    }
+                    ForEach(presetLabels, id: \.self) { label in
+                        chip(label: label, isSelected: selectedLabel == label) {
+                            onSelect(label)
+                        }
+                    }
+                    chip(label: activeCustomLabel.map { "“\($0)”" } ?? "说一句…", isSelected: activeCustomLabel != nil) {
+                        customInput = activeCustomLabel ?? ""
+                        isEditing = true
+                    }
+                }
+            }
+        }
+        .alert("想听点什么？", isPresented: $isEditing) {
+            TextField("比如：下雨天适合的爵士，或者 周杰伦早期那种", text: $customInput)
+            Button("取消", role: .cancel) {}
+            Button("就听这个") {
+                let trimmed = customInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { onCustom(String(trimmed.prefix(RadioSteer.maxCustomLength))) }
+            }
+        }
+    }
+
+    private func chip(label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .foregroundStyle(isSelected ? RoomTheme.background : .primary)
+                .background(isSelected ? RoomTheme.mint : RoomTheme.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(isSelected ? RoomTheme.mint : .white.opacity(0.10)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

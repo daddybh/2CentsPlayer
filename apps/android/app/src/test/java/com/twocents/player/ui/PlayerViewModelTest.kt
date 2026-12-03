@@ -701,13 +701,7 @@ class PlayerViewModelTest {
         viewModel.setPrivateField(
             "radioEngine",
             RadioReplenishmentEngine(
-                candidateSource = object : RadioCandidateSource {
-                    override suspend fun requestRadioCandidates(
-                        settings: com.twocents.player.data.AiServiceConfig,
-                        request: com.twocents.player.data.RadioRecommendationRequest,
-                    ): List<AiSuggestedTrack> = emptyList()
-                },
-                fastCandidateSource = fastSource,
+                retriever = com.twocents.player.data.RadioCandidateRetriever(similarSource = fastSource),
                 trackLookup = library,
             ),
         )

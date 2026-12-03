@@ -56,6 +56,25 @@ class NeteaseSearchRepositoryTest {
     }
 
     @Test
+    fun invalidPlaybackUrlsFallThroughToNextProvider() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                "/eapi/song/enhance/player/url/v1" -> MockResponse().setBody(
+                    """{"data":[{"id":3457425585,"url":"null","code":404,"time":0}]}""",
+                )
+                "/163music_play" -> MockResponse().setBody("""{"song_file_url":"unavailable"}""")
+                "/api/netease/music_v1.php" -> MockResponse().setBody(
+                    """{"data":{"url":"https://fallback.example/full.mp3","duration":"03:32"}}""",
+                )
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val resolved = repository.resolvePlayableTracks(listOf(track(id = "3457425585"))).single()
+        assertEquals("https://fallback.example/full.mp3", resolved.audioUrl)
+    }
+
+    @Test
     fun resolvePlayableTracks_prefersOfficialEapiPlaybackUrlBeforeThirdPartyFallback() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {

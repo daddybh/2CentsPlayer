@@ -54,7 +54,11 @@ class KuwoSearchRepositoryTest {
         }
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setBody(
-                if (request.requestUrl?.queryParameter("q") == queries.last()) "url=http://example.com/full.mp3\r\n" else "result=unavailable",
+                if (request.requestUrl?.queryParameter("q") == queries.last()) {
+                    "url=http://example.com/full.mp3\r\n"
+                } else {
+                    "url=http://example.com/clip.aac\r\nrid=489372288\r\n"
+                },
             )
         }
         val track = Track(id = "kuwo:228908", source = TrackSource.KUWO, sourceId = "228908", title = "Song", artist = "Artist")

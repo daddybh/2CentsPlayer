@@ -9,6 +9,68 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RadioHistoryStoreTest {
+    @Test fun legacyFeedbackBackfillsOnceWithoutInventingDuration() {
+        val now = 1_800_000_000_000L
+        val prefs = FakeSharedPreferences()
+        prefs.edit().putString("radio_feedback_events_v1", JSONArray().put(JSONObject()
+            .put("trackId", "song").put("artistKey", "singer").put("type", "MILD_NEGATIVE")
+            .put("timestampMs", now - 86_400_000).put("title", "Song").put("artist", "Singer")).toString()).apply()
+        val store = RadioHistoryStore(prefs) { now }
+        val first = store.loadSnapshot().tasteProfile.memory!!
+        val second = store.loadSnapshot().tasteProfile.memory!!
+        assertEquals(1, (first.today + first.summaries).sumOf { it.count })
+        assertEquals(first.json(), second.json())
+        assertEquals(null, second.summaries.single().observedPlayedMs)
+    }
+
+    @Test fun ordinarySignalsAndSearchPersistForRecommendation() {
+        val prefs = FakeSharedPreferences()
+        val store = RadioHistoryStore(prefs) { 1_800_000_000_000L }
+        store.recordTasteFeedback(RadioFeedbackEvent("song", "singer", RadioFeedbackType.MILD_NEGATIVE, 1_800_000_000_000L, "Song", "Singer"))
+        store.recordSearch("My query")
+        val snapshot = RadioHistoryStore(prefs) { 1_800_000_000_000L }.loadSnapshot()
+        assertTrue(snapshot.events.isEmpty())
+        assertTrue(snapshot.tasteProfile.memoryPrompt.contains("MILD_NEGATIVE"))
+        assertTrue(snapshot.tasteProfile.memoryPrompt.contains("My query"))
+        assertTrue(snapshot.tasteProfile.memoryPrompt.contains("timestampMs=1800000000000"))
+    }
+
+    // Characterization tests: document the current repeat-play defects, not desired policy.
+    @Test
+    fun recentHistoryDoesNotHardExcludeAnyPlayedSong() {
+        var now = 1_800_000_000_000L
+        val store = RadioHistoryStore(FakeSharedPreferences()) { now }
+        for (i in 0..15) {
+            store.recordExposure(RadioExposureEvent("t$i", "artist$i", now,
+                "song$i::artist$i", "Song $i", "Artist$i"))
+            now += 60_000L
+        }
+        // Reload from persistence and begin a new session, all plays within 16 minutes.
+        val request = RadioRecommendationPlanner().buildRequest(emptyList(),
+            store.loadSnapshot(), RadioSessionState(sessionId = 2L))
+        val candidates = listOf(0, 15).map { i -> RadioResolvedCandidate(
+            recommendation = AiRecommendedTrack(
+                track = Track(id = "t$i", title = "Song $i", artist = "Artist$i",
+                    audioUrl = "https://example.com/$i.mp3"), reason = "audit"),
+            bucket = RadioCandidateBucket.SAFE)
+        }
+        assertEquals(listOf("t0", "t15"), RadioCandidateScorer().score(candidates, request)
+            .map { it.recommendation.track.id })
+    }
+
+    @Test
+    fun repeatAudit_secondExposureOverwritesFirstTimestamp() {
+        var now = 1_800_000_000_000L
+        val preferences = FakeSharedPreferences()
+        val store = RadioHistoryStore(preferences) { now }
+        store.recordExposure(RadioExposureEvent("same", "artist", now))
+        now += 60_000L
+        store.recordExposure(RadioExposureEvent("same", "artist", now))
+        val persisted = JSONArray(preferences.getString("radio_track_exposures_v1", "[]"))
+        assertEquals(1, persisted.length())
+        assertEquals(now, persisted.getJSONObject(0).getLong("timestampMs"))
+    }
+
     @Test
     fun ordinarySkipsOnlyAffectArtistAfterDifferentSongs() {
         val now = 1_000_000_000_000L

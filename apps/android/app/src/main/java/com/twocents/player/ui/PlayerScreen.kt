@@ -254,6 +254,9 @@ fun PlayerApp(
                     onSelectFavorite = viewModel::selectFavoriteTrack,
                     onSelectQueueTrack = viewModel::selectPlaylistTrack,
                     modifier = pageModifier,
+                    radioSteerLabel = aiRecommendationState.steerLabel,
+                    onSelectSteer = { label -> viewModel.setRadioSteer(label) },
+                    onCustomSteer = { text -> viewModel.setRadioSteer(label = null, customText = text) },
                 )
                 PlayerDestination.SEARCH -> SearchPage(
                     state = searchState,

@@ -57,13 +57,14 @@ class RadioRecommendationPlannerTest {
         assertEquals(favorites.take(3), result.favoriteSeeds)
         assertEquals(setOf("older-positive"), result.positiveTrackIds)
         assertEquals(setOf("older-negative"), result.negativeTrackIds)
+        // v3：本次电台已播/已跳过的歌也不能再回来。
         assertEquals(
-            setOf("queue-1", "played-1", "recent-played", "older-positive"),
+            setOf("queue-1", "played-1", "skipped-1"),
             result.avoidTrackIds,
         )
         assertEquals(setOf("artist-a", "artist-b"), result.avoidArtistKeys)
         assertEquals(
-            setOf("recentplayed::artist", "olderpositive::artist"),
+            setOf(session.queuedRecommendations.single().track.radioStableTrackKey()),
             result.avoidTrackKeys,
         )
     }
@@ -105,6 +106,7 @@ class RadioRecommendationPlannerTest {
         )
         val session = RadioSessionState(
             sessionId = 202L,
+            startedAtMs = 0L,
             skippedTrackIds = setOf("session-skipped"),
             favoritedTrackIds = setOf("session-favorited"),
         )
@@ -137,7 +139,7 @@ class RadioRecommendationPlannerTest {
         val result = planner.buildRequest(
             favorites = emptyList(),
             history = history,
-            session = RadioSessionState(sessionId = 404L),
+            session = RadioSessionState(sessionId = 404L, startedAtMs = 0L),
         )
 
         assertEquals(RadioBoundaryState.RECOVERING, result.boundaryState)

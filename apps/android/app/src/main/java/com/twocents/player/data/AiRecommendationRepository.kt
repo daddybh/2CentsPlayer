@@ -35,7 +35,35 @@ class AiRecommendationRepository(
     private val enableAdjacentDiscovery: Boolean = false,
     private val artistTracksProvider: suspend (String) -> List<Track> = { emptyList() },
     private val hotSongsProvider: suspend (Int) -> List<Track> = { emptyList() },
-) : RadioCandidateSource {
+    /** 电台挑歌对延迟敏感：超时后由本地排序兜底，不让用户干等。 */
+    private val radioClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(14, TimeUnit.SECONDS)
+        .build(),
+) : RadioCandidateSource, RadioDj {
+    override suspend fun pick(
+        settings: AiServiceConfig,
+        systemPrompt: String,
+        userPrompt: String,
+    ): RadioDjResult {
+        if (!settings.isComplete) throw IOException("AI 配置不完整")
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", systemPrompt))
+            .put(JSONObject().put("role", "user").put("content", userPrompt))
+        val root = requestChatCompletionResponse(
+            settings = settings,
+            messages = messages,
+            httpClient = radioClient,
+            extra = { body ->
+                body.put("temperature", 0.7).put("max_tokens", 900)
+                if (settings.isDeepSeek) body.put("response_format", JSONObject().put("type", "json_object"))
+            },
+        )
+        val content = extractAssistantContent(root).ifBlank { throw IOException("AI 接口没有返回推荐内容。") }
+        return runCatching { RadioDjPrompt.parse(content) }.getOrElse { throw IOException(it.message) }
+    }
+
     fun requestRecommendations(
         settings: AiServiceConfig,
         favorites: List<Track>,
@@ -282,7 +310,7 @@ class AiRecommendationRepository(
         val pool = likedArtists.take(12).toList()
         val offset = request.avoidTrackIds.size % pool.size.coerceAtLeast(1)
         val rotated = pool.drop(offset) + pool.take(offset)
-        return (recentArtists.take(1) + seedArtists.toList().take(2) + rotated)
+        return (request.tasteProfile.recentSearchQueries + recentArtists.take(1) + seedArtists.toList().take(2) + rotated)
             .distinct().take(MAX_LOCAL_SEARCH_QUERIES)
     }
 
@@ -361,6 +389,8 @@ class AiRecommendationRepository(
 
     private fun buildRadioSystemPrompt(request: RadioRecommendationRequest): String = """
         你是一个探索电台候选生成助手。优先提出与种子相邻风格的不同歌手歌曲，不要只复述热门榜或同一歌手。
+        熟悉歌曲和新歌都可推荐。结合喜爱、当前兴趣和疲劳分判断是否适合重听；近期播放不等于禁止。只严格遵守明确不喜欢、当前队列和不可播放歌曲约束。
+        多样性是软目标。当前主动兴趣明确时可以连续同歌手，否则适度轮换；不得为了凑歌手数量牺牲相关性。
         请返回 ${request.rawCandidateLimit} 首候选歌曲。桶位比例参考 safe=${request.waveTargets.safeCount} adjacent=${request.waveTargets.adjacentCount} surprise=${request.waveTargets.surpriseCount}。
         必须只返回 JSON 对象，不要 Markdown，不要解释，不要代码块。
         JSON 格式必须为：
@@ -368,13 +398,13 @@ class AiRecommendationRepository(
         规则：
         1. 如果用户消息包含【长期口味画像】，仅在本次反馈不足时参考长期偏好。
         2. 优先级：明确不喜欢及排除名单 > 本次有效收听反馈 > 长期偏好 > 探索多样性。
-        3. 避开用户指定的 track ids 与 artist keys。
+        3. 避开用户指定的歌曲 ID 和歌曲标准化键；近期歌手只降权，不禁止。
         4. reason 必须是简短中文，一句即可。
     """.trimIndent()
 
     private fun buildRadioUserPrompt(request: RadioRecommendationRequest): String {
         val favoriteSeedLines = request.favoriteSeeds.toPromptLines(MAX_PROMPT_FAVORITES)
-        val tasteProfileLines = request.tasteProfile.toPromptLines()
+        val tasteProfileLines = request.tasteProfile.toPromptLines() + "\n" + request.tasteProfile.memoryPrompt
 
         return """
             Favorite seeds:
@@ -398,13 +428,15 @@ class AiRecommendationRepository(
             Avoid normalized track keys:
             ${request.avoidTrackKeys.joinToString(", ").ifBlank { "none" }}
 
-            Avoid artist keys:
+            Recent artist keys (仅轮换降权，不是禁止):
             ${request.avoidArtistKeys.joinToString(", ").ifBlank { "none" }}
         """.trimIndent()
     }
 
     private fun buildRadioSelectionSystemPrompt(request: RadioRecommendationRequest): String = """
         你是一个探索电台候选选择助手。
+        熟悉歌曲和新歌都可推荐。结合喜爱、当前兴趣和疲劳分判断是否适合重听；近期播放不等于禁止。只严格遵守明确不喜欢、当前队列和不可播放歌曲约束。
+        多样性是软目标。当前主动兴趣明确时可以连续同歌手，否则适度轮换；不得为了凑歌手数量牺牲相关性。
         优先从真实候选集中选择。${if (enableAdjacentDiscovery) "允许额外推荐最多 4 首候选池外的真实相邻歌曲，必须提供准确歌名和歌手，应用会搜索验证；不确定则不要推荐。" else "只能从候选集选择。"}不能编造歌曲。
         请按相关性从高到低返回最多 ${request.rawCandidateLimit} 首备选（候选不足则全部返回，不要凑数）。桶位比例参考 safe=${request.waveTargets.safeCount} adjacent=${request.waveTargets.adjacentCount} surprise=${request.waveTargets.surpriseCount}。
         候选集包含网易热门榜单歌曲（来源标注 netease-hot）与搜索候选，请从中挑选适合用户本次收听的歌曲。
@@ -425,19 +457,21 @@ class AiRecommendationRepository(
                 append(". ")
                 append(candidate.title)
                 append(" - ")
-                append(candidate.artist)
+                append(candidate.artist.take(120))
+                append(" | " + request.tasteProfile.preferenceFor(Track(id = candidate.trackId, title = candidate.title, artist = candidate.artist), request.nowMs).prompt())
                 append(" | Track ID: ")
                 append(candidate.trackId)
                 if (candidate.album.isNotBlank()) {
                     append(" | 专辑: ")
-                    append(candidate.album)
+                    append(candidate.album.take(80))
                 }
                 append(" | 来源: ")
                 append(candidate.source)
             }
         }
-        val tasteProfileLines = request.tasteProfile.toPromptLines()
+        val tasteProfileLines = request.tasteProfile.toPromptLines() + "\n" + request.tasteProfile.memoryPrompt
         return """
+            当前时间 Unix 毫秒：${System.currentTimeMillis()}。
             请根据收藏种子和偏好判断候选适合程度，而不是仅按搜索结果顺序选择。
 
             ${tasteProfileLines.ifBlank { "【长期口味画像】（暂无，样本不足）" }}
@@ -445,11 +479,10 @@ class AiRecommendationRepository(
             Favorite seeds:
             ${request.favoriteSeeds.toPromptLines(MAX_PROMPT_FAVORITES).ifBlank { "none" }}
 
-            Positive artist keys:
-            ${request.positiveArtistKeys.joinToString(", ").ifBlank { "none" }}
-
-            Negative artist keys (降低优先级，不代表禁止):
-            ${request.negativeArtistKeys.joinToString(", ").ifBlank { "none" }}
+            【近30天歌手反馈证据（普通跳过仅统计近7天）；不是永久黑名单】
+            ${request.artistEvidence.ifBlank { "暂无" }}
+            长期喜欢与近期跳过可同时成立。按最近事件和不同歌曲数量判断今天是否听腻；不得把历史负向一概当作今天拒绝。
+            当前检索参考的最近搜索（48小时内，兴趣不等于喜欢）：${request.tasteProfile.recentSearchQueries.joinToString("、").ifBlank { "无" }}
 
             【本次收听反馈，优先于长期偏好】
             ${request.sessionFeedback.joinToString("\n") { "${it.type}: ${it.title} - ${it.artist}" }.ifBlank { "暂无，请以种子为准" }}
@@ -462,13 +495,14 @@ class AiRecommendationRepository(
             下面是本地搜索与网易热榜返回的真实候选，请优先从中挑选；池外补充遵守 system 的数量限制：
             $candidateLines
             
-            Avoid track ids:
-            ${request.avoidTrackIds.joinToString(", ").ifBlank { "none" }}
+            已由程序过滤 ${request.avoidTrackIds.size} 个明确约束/队列歌曲ID和 ${request.avoidTrackKeys.size} 个跨音源歌曲键；池外歌曲也会经过同样的完整过滤。
+            硬约束示例（不包括普通历史收听）：
+            ${request.avoidTrackIds.take(20).joinToString(", ").ifBlank { "none" }}
 
             Avoid normalized track keys:
-            ${request.avoidTrackKeys.joinToString(", ").ifBlank { "none" }}
+            ${request.avoidTrackKeys.take(20).joinToString(", ").ifBlank { "none" }}
             
-            Avoid artist keys:
+            Recent artist keys (仅轮换降权，不是禁止):
             ${request.avoidArtistKeys.joinToString(", ").ifBlank { "none" }}
         """.trimIndent()
     }
@@ -646,11 +680,14 @@ class AiRecommendationRepository(
     private fun requestChatCompletionResponse(
         settings: AiServiceConfig,
         messages: JSONArray,
+        httpClient: OkHttpClient = client,
+        extra: (JSONObject) -> Unit = {},
     ): JSONObject {
         val requestBody = JSONObject()
             .put("model", settings.model.trim())
             .put("stream", false)
             .put("messages", messages)
+        extra(requestBody)
         if (settings.isDeepSeek) {
             // 关闭思考模式：DeepSeek 思考模型在候选挑选上会生成大量 reasoning（实测 7300 字、
             // 21s）；关闭后降到 ~2s，输出 JSON 质量不变。
@@ -674,7 +711,7 @@ class AiRecommendationRepository(
             .build()
 
         try {
-        client.newCall(networkRequest).execute().use { response ->
+        httpClient.newCall(networkRequest).execute().use { response ->
             val body = response.body?.string().orEmpty()
             audit(JSONObject().put("phase", "response").put("httpStatus", response.code)
                 .put("body", body.replace(settings.accessKey, "[REDACTED]")))

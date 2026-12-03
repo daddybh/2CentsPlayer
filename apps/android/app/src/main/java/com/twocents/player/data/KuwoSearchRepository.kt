@@ -175,6 +175,9 @@ class KuwoSearchRepository(
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use null
                     val body = response.body?.string().orEmpty()
+                    val responseId = body.lineSequence().firstOrNull { it.startsWith("rid=") }
+                        ?.substringAfter('=')?.trim()
+                    if (responseId != null && responseId != rawId) return@use null
                     val urlMatch = playbackUrlPattern.matcher(body)
                     if (!urlMatch.find()) return@use null
                     val url = urlMatch.group(1).orEmpty().trim()

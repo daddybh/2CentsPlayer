@@ -27,6 +27,8 @@ import com.twocents.player.data.RadioFeedbackEvent
 import com.twocents.player.data.RadioFeedbackType
 import com.twocents.player.data.RadioExposureEvent
 import com.twocents.player.data.RadioHistoryStore
+import com.twocents.player.data.RadioListeningContextBuilder
+import com.twocents.player.data.RadioSteer
 import com.twocents.player.data.RadioRecommendationRequest
 import com.twocents.player.data.RadioReplenishmentEngine
 import com.twocents.player.data.RadioSessionState
@@ -129,11 +131,21 @@ class PlayerViewModel(
     private val radioSessionStore = RadioSessionStore(application)
     private val radioHistoryStore = RadioHistoryStore.fromContext(application)
     private val radioEngine = RadioReplenishmentEngine(
-        candidateSource = aiRecommendationRepository,
+        retriever = com.twocents.player.data.RadioCandidateRetriever(
+            searchTool = com.twocents.player.data.AiSearchTool { query, limit ->
+                musicLibraryRepository.searchTracks(keyword = query, limitPerSource = limit)
+            },
+            similarSource = neteaseSimiRepository,
+            artistTracksProvider = { name ->
+                musicChartsRepository.searchArtists(name).firstOrNull { it.name.equals(name, true) }
+                    ?.let { musicChartsRepository.fetchArtistTracks(it.id) }.orEmpty()
+            },
+            hotSongsProvider = { limit -> hotSongsRepository.fetchHotTracks(limit) },
+            logger = radioDiagnosticLogger,
+        ),
         trackLookup = musicLibraryRepository,
-        fastCandidateSource = neteaseSimiRepository,
+        dj = aiRecommendationRepository,
         logger = radioDiagnosticLogger,
-        aiFirst = true,
     )
     private val shuffleRandom = Random(System.currentTimeMillis())
     private val radioHistoryWriteMutex = Mutex()
@@ -159,12 +171,13 @@ class PlayerViewModel(
 
     private var activePlaybackSource = PlaybackSource.REGULAR
     private var radioSession: RadioSessionState? = null
-    private var lastTasteExposureTrackId: String? = null
+    private var lastPlaybackExposureTrackId: String? = null
     private var lastTasteFeedbackTrackId: String? = null
     private var suppressedTasteCompletionTrackId: String? = null
     private var playRadioAfterCurrentRefresh = false
     private var latestCompletedRadioTrackId: String? = null
     private var suppressedRadioCompletionTrackId: String? = null
+    private var pendingRadioReplan = false
     private var playbackRecoveryTrackId: String? = null
     private var playbackRecoveryAttemptCount = 0
     private var lastDiagnosedPlaybackTrackId: String? = null
@@ -205,7 +218,9 @@ class PlayerViewModel(
     )
         private set
 
-    var aiRecommendationState by mutableStateOf(AiRecommendationUiState())
+    var aiRecommendationState by mutableStateOf(
+        AiRecommendationUiState(steerLabel = radioHistoryStore.loadSteer()?.label),
+    )
         private set
 
     var pendingPlayerCommand by mutableStateOf<PlayerCommand?>(null)
@@ -266,6 +281,22 @@ class PlayerViewModel(
             (playbackState.currentIndex + 1).coerceAtMost(playlist.lastIndex)
         } else {
             (playbackState.currentIndex + 1) % playlist.size
+        }
+        val session = radioSession
+        if (
+            activePlaybackSource == PlaybackSource.AI && session != null &&
+            session.consecutiveEarlySkips >= 2 && session.consecutiveEarlySkips % 2 == 0
+        ) {
+            // 连续早跳：当前方向不对。只保留马上要播的一首，其余推荐作废并立刻换方向。
+            val retained = playlist.take(nextIndex + 1)
+            replanRadioQueue(retained = retained, statusLabel = "收到，换个方向…", publish = false)
+            prepareTrackForPlayback(
+                queue = retained,
+                index = nextIndex,
+                playWhenReady = true,
+                source = activePlaybackSource,
+            )
+            return
         }
         prepareTrackForPlayback(
             queue = playlist,
@@ -661,6 +692,68 @@ class PlayerViewModel(
         refreshAiRecommendations(playAfterRefresh = true)
     }
 
+    /**
+     * 设置收听诉求：预设标签（放松、粤语…）、自定义一句话，或 null 回到「懂我」。
+     * 电台进行中时保留当前歌曲，立即按新诉求重排后续队列；未开启时直接开播。
+     */
+    fun setRadioSteer(label: String?, customText: String? = null) {
+        val now = System.currentTimeMillis()
+        val steer = when {
+            !customText.isNullOrBlank() -> RadioSteer.custom(customText, now)
+            label.isNullOrBlank() -> null
+            else -> RadioSteer.preset(label, now) ?: RadioSteer.custom(label, now)
+        }
+        if (steer?.label == aiRecommendationState.steerLabel && activePlaybackSource == PlaybackSource.AI) return
+        radioHistoryStore.saveSteer(steer)
+        aiRecommendationState = aiRecommendationState.copy(steerLabel = steer?.label)
+        radioDiagnosticLogger.debug("Radio steer: ${steer?.label ?: "auto"}")
+        if (favoritesState.tracks.isEmpty()) return
+        if (activePlaybackSource == PlaybackSource.AI && radioSession != null) {
+            val playlist = playbackState.playlist
+            replanRadioQueue(
+                retained = playlist.take((playbackState.currentIndex.coerceAtLeast(0) + 1).coerceAtMost(playlist.size)),
+                statusLabel = steer?.let { "按「${it.label}」重新挑选…" } ?: "回到懂你模式…",
+                publish = true,
+            )
+        } else if (!aiRecommendationState.isLoading) {
+            radioSessionStore.setRadioActive(true)
+            playAiRecommendations()
+        }
+    }
+
+    /**
+     * 换方向：只保留 [retained]（当前歌曲及即将播放的一首），丢掉其余未播推荐并立即补一批新的。
+     * 用于连续早跳和用户改变诉求。
+     */
+    private fun replanRadioQueue(retained: List<Track>, statusLabel: String, publish: Boolean) {
+        val session = radioSession ?: return
+        val retainedIds = retained.mapTo(hashSetOf()) { it.id }
+        val droppedIds = session.queuedRecommendations.map { it.track.id }.filter { it !in retainedIds }
+        val dropped = droppedIds.size
+        val updatedSession = session.copy(
+            queuedRecommendations = session.queuedRecommendations.filter { it.track.id in retainedIds },
+            discardedTrackIds = session.discardedTrackIds + droppedIds,
+            lastAutoAppendRemainingCount = -1,
+            nextAutoRetryAtMs = 0L,
+            statusLabel = statusLabel,
+        )
+        radioSession = updatedSession
+        persistRadioRecommendations(updatedSession.queuedRecommendations)
+        aiRecommendationState = aiRecommendationState.copy(
+            tracks = updatedSession.queuedRecommendations,
+            statusLabel = statusLabel,
+        )
+        radioDiagnosticLogger.debug("Radio replan: drop $dropped upcoming, keep ${retained.size}, reason=$statusLabel")
+        if (publish && retained.size < playbackState.playlist.size) {
+            publishResolvedQueue(retained, latestPlaybackRequestId, PlaybackSource.AI)
+        }
+        if (session.isLoadingMore) {
+            pendingRadioReplan = true
+        } else {
+            queueMoreAiRecommendations(force = true)
+        }
+    }
+
     fun dislikeCurrentRadioTrack() {
         if (activePlaybackSource != PlaybackSource.AI) return
         val currentTrack = playbackState.currentTrack ?: return
@@ -863,6 +956,7 @@ class PlayerViewModel(
             return
         }
 
+        radioHistoryStore.recordSearch(query)
         viewModelScope.launch {
             val requestId = ++latestSearchRequestId
             searchState = searchState.copy(
@@ -1095,9 +1189,23 @@ class PlayerViewModel(
         playbackState = playbackState.copy(isPlaying = isPlaying)
     }
 
+    private var evidenceTrackId: String? = null
+    private var evidencePositionMs = 0L
+    private var observedPlayedMs = 0L
+    private var evidenceTickNs = 0L
+
     fun onPlayerProgress(positionMs: Long, durationMs: Long) {
         if (playbackState.isPreparing || awaitingPlayerTrackId != null || pendingPlayerCommand is PlayerCommand.LoadTrack) return
         val currentTrack = playbackState.currentTrack ?: return
+        val tick = System.nanoTime()
+        if (evidenceTrackId != currentTrack.id) {
+            evidenceTrackId = currentTrack.id; observedPlayedMs = 0L; evidenceTickNs = tick
+            evidencePositionMs = positionMs
+        }
+        val delta = positionMs - evidencePositionMs
+        val elapsed = ((tick - evidenceTickNs) / 1_000_000).coerceAtLeast(0)
+        if (playbackState.isPlaying && delta in 1..5_000 && elapsed <= 5_000) observedPlayedMs += minOf(delta, elapsed)
+        evidencePositionMs = positionMs; evidenceTickNs = tick
         val normalizedDuration = durationMs.takeIf { it > 0 } ?: currentTrack.durationMs
         if (
             isSuspiciousPlaybackDuration(
@@ -1542,6 +1650,8 @@ class PlayerViewModel(
             .filterNot { it in playableTrackIds }
             .toSet()
         if (failedTrackIds.isEmpty()) return
+        val failedTracks = attemptedTracks.filter { it.id in failedTrackIds }
+        viewModelScope.launch(Dispatchers.IO) { radioHistoryStore.recordUnplayable(failedTracks) }
 
         val session = radioSession ?: return
         val updatedSession = session.copy(
@@ -1684,6 +1794,7 @@ class PlayerViewModel(
         if (playableIndex < 0) return
 
         val currentTrack = playableQueue[playableIndex]
+        lastPlaybackExposureTrackId = null
         if (lastDiagnosedPlaybackTrackId != currentTrack.id) {
             radioDiagnosticLogger.debug(
                 "Playback start: track=${currentTrack.id}, title=${currentTrack.title}, " +
@@ -1896,6 +2007,7 @@ class PlayerViewModel(
                     consecutiveLowYieldCount = result.updatedSession.consecutiveLowYieldCount,
                     usedSeedIds = activeSession.usedSeedIds + result.updatedSession.usedSeedIds,
                     recentSeedIds = result.updatedSession.recentSeedIds,
+                    intentLabel = result.updatedSession.intentLabel,
                 )
                 radioSession = updatedSession
                 persistRadioRecommendations(updatedSession.queuedRecommendations)
@@ -1930,8 +2042,11 @@ class PlayerViewModel(
                     return@onSuccess
                 }
 
+                val currentTrackIdNow = playbackState.currentTrack?.id
+                // 换方向后被作废的推荐不能借着补歌回到播放队列。
                 val retainedPlaybackQueue = playbackState.playlist
                     .drop(playbackState.currentIndex.coerceAtLeast(0))
+                    .filter { it.id in queuedTrackIds || it.id == currentTrackIdNow }
                 val updatedQueue = (retainedPlaybackQueue + appendedTracks.map { it.track })
                     .distinctBy(Track::id)
                 val targetIndex = if (advanceToFirstNewTrack) {
@@ -1969,6 +2084,18 @@ class PlayerViewModel(
                     skippedCount = activeSession.skippedTrackIds.size,
                 )
             }
+            if (pendingRadioReplan && radioSession?.sessionId == sessionId && radioSession?.isLoadingMore == false) {
+                // 补歌期间用户又换了方向：上一批按旧方向挑的歌作废，按最新状态再补一次。
+                pendingRadioReplan = false
+                val active = radioSession ?: return@launch
+                val currentId = playbackState.currentTrack?.id
+                val currentIndex = playbackState.playlist.indexOfFirst { it.id == currentId }
+                val retained = if (currentIndex >= 0) playbackState.playlist.take(currentIndex + 2) else playbackState.playlist
+                val retainedIds = retained.mapTo(hashSetOf()) { it.id }
+                radioSession = active.copy(queuedRecommendations = active.queuedRecommendations.filter { it.track.id in retainedIds })
+                publishResolvedQueue(retained, latestPlaybackRequestId, PlaybackSource.AI)
+                queueMoreAiRecommendations(force = true)
+            }
         }
     }
 
@@ -1998,6 +2125,9 @@ class PlayerViewModel(
         val artistKey = normalizedTrack.artist.radioArtistKey()
         if (normalizedTrack.id.isBlank() || artistKey.isBlank()) return
 
+        if (lastPlaybackExposureTrackId == normalizedTrack.id) return
+        lastPlaybackExposureTrackId = normalizedTrack.id
+
         val exposure = RadioExposureEvent(
             trackId = normalizedTrack.id,
             artistKey = artistKey,
@@ -2008,9 +2138,7 @@ class PlayerViewModel(
         )
 
         if (activePlaybackSource != PlaybackSource.AI) {
-            // 普通播放：只累计长期口味（播放次数），不污染电台的短期避让窗口。
-            if (lastTasteExposureTrackId == normalizedTrack.id) return
-            lastTasteExposureTrackId = normalizedTrack.id
+            // 普通播放也保存到 SQLite 播放流水，同时累计长期口味。
             viewModelScope.launch(Dispatchers.IO) {
                 radioHistoryWriteMutex.withLock {
                     radioHistoryStore.recordTasteExposure(exposure)
@@ -2020,7 +2148,6 @@ class PlayerViewModel(
         }
 
         val session = radioSession ?: return
-        if (normalizedTrack.id in session.playedTrackIds) return
         val updatedSession = session.copy(
             playedTrackIds = session.playedTrackIds + normalizedTrack.id,
         )
@@ -2057,8 +2184,19 @@ class PlayerViewModel(
             track = currentTrack,
             type = type,
         )
+        val isEarlySkip = type == RadioFeedbackType.STRONG_NEGATIVE ||
+            playbackState.currentPositionMs < RadioListeningContextBuilder.EARLY_SKIP_MS
+        val artistKey = currentTrack.artist.radioArtistKey()
+        val artistSkips = if (isEarlySkip && artistKey.isNotBlank()) {
+            session.earlySkipsByArtist + (artistKey to (session.earlySkipsByArtist[artistKey] ?: 0) + 1)
+        } else {
+            session.earlySkipsByArtist
+        }
         val updatedSession = session.copy(
             skippedTrackIds = session.skippedTrackIds + currentTrack.id,
+            consecutiveEarlySkips = if (isEarlySkip) session.consecutiveEarlySkips + 1 else 0,
+            earlySkipsByArtist = artistSkips,
+            rejectedArtistKeys = session.rejectedArtistKeys + artistSkips.filterValues { it >= 2 }.keys,
         )
         radioSession = updatedSession
         aiRecommendationState = aiRecommendationState.copy(
@@ -2086,6 +2224,7 @@ class PlayerViewModel(
         val updatedSession = session.copy(
             favoritedTrackIds = session.favoritedTrackIds + normalizedTrack.id,
             statusLabel = "正在扩圈",
+            consecutiveEarlySkips = 0,
         )
         radioSession = updatedSession
         aiRecommendationState = aiRecommendationState.copy(
@@ -2127,6 +2266,8 @@ class PlayerViewModel(
         latestCompletedRadioTrackId = normalizedTrack.id
         radioSession = session.copy(
             playedTrackIds = session.playedTrackIds + normalizedTrack.id,
+            consecutiveEarlySkips = 0,
+            rejectedArtistKeys = session.rejectedArtistKeys - normalizedTrack.artist.radioArtistKey(),
         )
         evictRecommendationFromCache(normalizedTrack.id)
     }
@@ -2152,6 +2293,10 @@ class PlayerViewModel(
                 timestampMs = System.currentTimeMillis(),
                 title = normalizedTrack.title,
                 artist = normalizedTrack.artist,
+                positionMs = playbackState.currentPositionMs.takeIf { playbackState.currentTrack?.id == normalizedTrack.id },
+                durationMs = normalizedTrack.durationMs.takeIf { it > 0 },
+                observedPlayedMs = observedPlayedMs.takeIf { evidenceTrackId == normalizedTrack.id },
+                origin = if (activePlaybackSource == PlaybackSource.AI) "recommendation" else "ordinary",
             ),
         )
     }
@@ -2233,6 +2378,10 @@ class PlayerViewModel(
                 timestampMs = System.currentTimeMillis(),
                 title = normalizedTrack.title,
                 artist = normalizedTrack.artist,
+                positionMs = playbackState.currentPositionMs.takeIf { playbackState.currentTrack?.id == normalizedTrack.id },
+                durationMs = normalizedTrack.durationMs.takeIf { it > 0 },
+                observedPlayedMs = observedPlayedMs.takeIf { evidenceTrackId == normalizedTrack.id },
+                origin = if (activePlaybackSource == PlaybackSource.AI) "recommendation" else "ordinary",
             ),
         )
     }
@@ -2285,6 +2434,7 @@ class PlayerViewModel(
         latestAiSessionId += 1L
         radioSession = null
         playRadioAfterCurrentRefresh = false
+        pendingRadioReplan = false
         latestCompletedRadioTrackId = null
         suppressedRadioCompletionTrackId = null
         radioSessionStore.setRadioActive(false)

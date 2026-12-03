@@ -27,6 +27,10 @@ data class RadioFeedbackEvent(
     val timestampMs: Long,
     val title: String = "",
     val artist: String = "",
+    val positionMs: Long? = null,
+    val durationMs: Long? = null,
+    val observedPlayedMs: Long? = null,
+    val origin: String = "unknown",
 )
 
 data class RadioExposureEvent(
@@ -74,6 +78,9 @@ data class TasteProfile(
     val artists: List<TasteArtistStat> = emptyList(),
     val tracks: List<TasteTrackRef> = emptyList(),
     val updatedAtMs: Long = 0L,
+    val memoryPrompt: String = "",
+    val recentSearchQueries: List<String> = emptyList(),
+    val memory: PreferenceMemory? = null,
 ) {
     val isUsable: Boolean
         get() = artists.any { it.name.isNotBlank() } || tracks.any { it.title.isNotBlank() }
@@ -152,6 +159,7 @@ private const val MAX_TASTE_PROMPT_ARTISTS = 12
 private const val MAX_TASTE_PROMPT_TRACKS = 12
 
 data class RadioHistorySnapshot(
+    val evaluatedAtMs: Long = System.currentTimeMillis(),
     val events: List<RadioFeedbackEvent> = emptyList(),
     val positiveTrackIds: Set<String> = emptySet(),
     val negativeTrackIds: Set<String> = emptySet(),
@@ -161,6 +169,7 @@ data class RadioHistorySnapshot(
     val recentTrackKeys: List<String> = emptyList(),
     val recentArtistKeys: List<String> = emptyList(),
     val tasteProfile: TasteProfile = TasteProfile(),
+    val listeningContext: RadioListeningContext = RadioListeningContext(nowMs = evaluatedAtMs),
 )
 
 fun radioStableTrackKey(title: String, artist: String): String {
@@ -201,4 +210,13 @@ data class RadioSessionState(
     val consecutiveLowYieldCount: Int = 0,
     val usedSeedIds: Set<String> = emptySet(),
     val recentSeedIds: List<String> = emptyList(),
+    /** 本次电台连续早跳次数；≥2 时视为方向不对，立即换方向。 */
+    val consecutiveEarlySkips: Int = 0,
+    /** 本次电台中被连续早跳的歌手，换方向时避开。 */
+    val rejectedArtistKeys: Set<String> = emptySet(),
+    val earlySkipsByArtist: Map<String, Int> = emptyMap(),
+    /** 换方向时作废、从未播放的推荐；本次电台内不再推回来。 */
+    val discardedTrackIds: Set<String> = emptySet(),
+    /** 模型对用户此刻诉求的概括，展示给用户。 */
+    val intentLabel: String = "",
 )

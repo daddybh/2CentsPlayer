@@ -9,7 +9,7 @@ enum RadioPrompts {
             if !track.album.isEmpty { text += " | 专辑: \(track.album)" }
             return text
         }.joined(separator: "\n")
-        let profile = tasteLines(request.tasteProfile, now: now)
+        let profile = tasteLines(request.tasteProfile, now: now) + "\n" + (request.tasteProfile.memory?.prompt() ?? "")
         let session = "【本次收听反馈，优先于长期偏好】\n" + (request.sessionFeedback.isEmpty ? "暂无，请以种子为准" : request.sessionFeedback.map { "\($0.type.rawValue): \($0.title) - \($0.artist)" }.joined(separator: "\n")) + "\n普通切歌仅是歌曲级弱负向，不要由一次切歌推断不喜欢歌手。"
 
         func ids(_ values: Set<String>) -> String { values.isEmpty ? "none" : values.sorted().joined(separator: ", ") }
@@ -20,13 +20,15 @@ enum RadioPrompts {
         Avoid normalized track keys:
         \(ids(request.avoidTrackKeys))
 
-        Avoid artist keys:
+        Recent artist keys (仅轮换降权，不是禁止):
         \(ids(request.avoidArtistKeys))
         """
         if pool.isEmpty {
             return [
                 ["role": "system", "content": """
                 你是一个探索电台候选生成助手。
+                熟悉歌曲和新歌都可推荐。结合喜爱、当前兴趣和疲劳分判断是否适合重听；近期播放不等于禁止。只严格遵守明确不喜欢、当前队列和不可播放歌曲约束。
+                多样性是软目标。当前主动兴趣明确时可以连续同歌手，否则适度轮换；不得为了凑歌手数量牺牲相关性。
                 请返回最多 \(request.rawCandidateLimit) 首真实候选歌曲，桶位比例参考 \(targets)。
                 必须只返回 JSON 对象，不要 Markdown，不要解释，不要代码块。
                 JSON 格式必须为：
@@ -34,7 +36,7 @@ enum RadioPrompts {
                 规则：
                 1. 如果用户消息包含【长期口味画像】，仅在本次反馈不足时参考长期偏好。
                 2. 结合用户提供的种子和正负反馈进行推荐。
-                3. 避开用户指定的 track ids 与 artist keys。
+                3. 避开用户指定的歌曲 ID 和歌曲标准化键；近期歌手只降权，不禁止。
                 4. reason 必须是简短中文，一句即可。
                 """],
                 ["role": "user", "content": """
@@ -55,14 +57,18 @@ enum RadioPrompts {
                 """]
             ]
         }
+        let selectionAvoid = "已由程序完整过滤 \(request.avoidTrackIds.count) 个明确约束/队列歌曲ID和 \(request.avoidTrackKeys.count) 个跨音源歌曲键；池外歌曲也会经过同样过滤。以下仅为排除示例，勿把缺席理解为可重播：\n" + request.avoidTrackKeys.sorted().prefix(20).joined(separator: ", ")
         let candidates = pool.map { candidate in
-            var line = "\(candidate.id). \(candidate.track.title) - \(candidate.track.artist) | Track ID: \(candidate.track.id)"
+            var line = "\(candidate.id). \(candidate.track.title) - \(candidate.track.artist.prefix(120)) | Track ID: \(candidate.track.id)"
             if !candidate.track.album.isEmpty { line += " | 专辑: \(candidate.track.album)" }
+            line += " | " + request.tasteProfile.preference(for: candidate.track, now: request.nowMs).prompt
             return line + " | 来源: \(candidate.source)"
         }.joined(separator: "\n")
         return [
             ["role": "system", "content": """
             你是一个探索电台候选选择助手。
+                熟悉歌曲和新歌都可推荐。结合喜爱、当前兴趣和疲劳分判断是否适合重听；近期播放不等于禁止。只严格遵守明确不喜欢、当前队列和不可播放歌曲约束。
+                多样性是软目标。当前主动兴趣明确时可以连续同歌手，否则适度轮换；不得为了凑歌手数量牺牲相关性。
             优先从真实候选集中选择。允许补充最多 4 首池外真实相邻歌曲，提供准确歌名与歌手，应用会搜索验证；不确定则不推荐。
             按相关性排序返回最多 \(request.rawCandidateLimit) 首备选，桶位比例参考 \(targets)。
             候选集包含网易热门榜单歌曲（来源标注 netease-hot）与搜索候选，请从中挑选适合本次收听的歌曲。
@@ -82,11 +88,10 @@ enum RadioPrompts {
             Favorite seeds:
             \(seeds.isEmpty ? "none" : seeds)
 
-            Positive artist keys:
-            \(ids(request.positiveArtistKeys))
-
-            Negative artist keys (降低优先级，不代表禁止):
-            \(ids(request.negativeArtistKeys))
+            【近30天歌手反馈证据（普通跳过仅统计近7天）；不是永久黑名单】
+            \(request.artistEvidence)
+            长期喜欢与近期跳过可同时成立。按最近事件和不同歌曲数量判断今天是否听腻；不得把历史负向一概当作今天拒绝。
+            当前时间 Unix 毫秒：\(now)。
 
             Current exploration state: \(request.boundaryState.rawValue)
             safe 表示贴近种子，adjacent 表示相邻风格，surprise 表示有依据的新方向。
@@ -94,7 +99,7 @@ enum RadioPrompts {
             下面是真实候选，请优先从中挑选，池外补充遵守最多 4 首限制：
             \(candidates)
 
-            \(avoid)
+            \(selectionAvoid)
             """]
         ]
     }

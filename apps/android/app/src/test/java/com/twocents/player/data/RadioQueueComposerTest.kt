@@ -5,7 +5,7 @@ import org.junit.Test
 
 class RadioQueueComposerTest {
     @Test
-    fun compose_ordersByScoreSpacesArtistsAndKeepsSurpriseOutOfFirstThree() {
+    fun compose_balancesRelevanceWithSoftArtistAndSurprisePenalties() {
         val composer = RadioQueueComposer()
         val candidates = listOf(
             candidate(id = "surprise", artist = "Surprise Artist", bucket = RadioCandidateBucket.SURPRISE, score = 100),
@@ -22,13 +22,13 @@ class RadioQueueComposerTest {
         )
 
         assertEquals(
-            listOf("shared-1", "safe-2", "safe-3", "surprise", "shared-2"),
+            listOf("shared-1", "surprise", "safe-2", "safe-3", "shared-2"),
             result.map { it.recommendation.track.id },
         )
     }
 
     @Test
-    fun compose_fillsFromAllSafeCandidatesAndRelaxesArtistSpacingWhenPoolIsSparse() {
+    fun compose_allowsRelevantThirdSongWithoutHardArtistCap() {
         val composer = RadioQueueComposer()
         val candidates = (1..6).map { index ->
             candidate(
@@ -46,11 +46,11 @@ class RadioQueueComposerTest {
         )
 
         assertEquals(6, result.size)
-        assertEquals(candidates.map { it.recommendation.track.id }.toSet(), result.map { it.recommendation.track.id }.toSet())
+        assertEquals(3, result.count { it.recommendation.track.artist == "Shared Artist" })
     }
 
     @Test
-    fun compose_coversDifferentSeedClustersBeforeRepeatingTheAnchorSeed() {
+    fun compose_balancesSeedCoverageWithoutDiscardingRelevance() {
         val composer = RadioQueueComposer()
         val candidates = listOf(
             candidate("seed-1-a", "Artist A", RadioCandidateBucket.SAFE, score = 100, matchedSeedIds = setOf("seed-1")),
@@ -69,7 +69,7 @@ class RadioQueueComposerTest {
         )
 
         assertEquals(
-            listOf("seed-1-a", "seed-2-a", "seed-3-a", "seed-1-b", "seed-2-b", "seed-3-b"),
+            listOf("seed-1-a", "seed-1-b", "seed-1-c", "seed-2-a", "seed-3-a", "seed-2-b"),
             result.map { it.recommendation.track.id },
         )
     }

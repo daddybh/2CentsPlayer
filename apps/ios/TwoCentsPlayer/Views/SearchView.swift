@@ -15,7 +15,7 @@ final class SearchModel {
     private var generation = UUID()
     var hasMore: Bool { !sources.isEmpty && hasSearched }
 
-    func search(_ query: String, music: any MusicServing) async {
+    func search(_ query: String, music: any MusicServing, onSearch: ((String) -> Void)? = nil) async {
         generation = UUID()
         let token = generation
         self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -24,6 +24,8 @@ final class SearchModel {
         isLoading = true
         do { try await Task.sleep(for: .milliseconds(350)) }
         catch { if generation == token { isLoading = false }; return }
+        guard !Task.isCancelled, generation == token else { return }
+        onSearch?(self.query)
         let found = try? await music.searchArtists(self.query)
         guard !Task.isCancelled, generation == token else { return }
         artist = found?.first { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == self.query }
@@ -97,6 +99,6 @@ struct SearchView: View {
         }.roomPage().navigationTitle("搜索")
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "歌曲、歌手或专辑")
             .autocorrectionDisabled()
-            .task(id: "\(query)|\(retry)") { await model.search(query, music: player.music) }
+            .task(id: "\(query)|\(retry)") { await model.search(query, music: player.music, onSearch: { player.radio.search($0); player.persist() }) }
     }
 }

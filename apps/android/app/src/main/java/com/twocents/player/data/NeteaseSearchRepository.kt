@@ -1,5 +1,6 @@
 package com.twocents.player.data
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -432,7 +433,8 @@ class NeteaseSearchRepository(
         details: PlaybackDetails,
         catalogDurationMs: Long,
     ): Boolean {
-        return !details.isPreviewOnly &&
+        return details.audioUrl.toHttpUrlOrNull() != null &&
+            !details.isPreviewOnly &&
             !isSuspiciousPlaybackDuration(
                 catalogDurationMs = catalogDurationMs,
                 resolvedDurationMs = details.durationMs,

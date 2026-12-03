@@ -148,6 +148,42 @@ final class MusicServiceTests: XCTestCase {
         catch { XCTAssertTrue(error is CancellationError) }
     }
 
+    func testAlternateSourceRetriesTitleOnlyAfterFullCreditSearchFails() async throws {
+        let transport = StubTransport { request in
+            let url = request.url!
+            if url.path.contains("searchMusic") {
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "all" }?.value
+                if query == "Song Artist" { throw URLError(.timedOut) }
+                XCTAssertEqual(query, "Song")
+                return Data(Self.kuwo.utf8)
+            }
+            if url.host == "mobi.kuwo.cn" { return Data("url=http://example.com/full.mp3\r\n".utf8) }
+            throw URLError(.cannotConnectToHost)
+        }
+        let original = Track(sourceId: "123", title: "Song", artist: "Artist", durationMs: 240000)
+        let resolved = try await MusicService(transport: transport).resolve(original)
+        XCTAssertEqual(resolved.id, original.id)
+        XCTAssertEqual(resolved.artist, original.artist)
+        XCTAssertEqual(resolved.audioUrl, "http://example.com/full.mp3")
+        let queries = await transport.requests.filter { $0.url?.path.contains("searchMusic") == true }
+        XCTAssertEqual(queries.count, 2)
+    }
+
+    func testTitleOnlyFallbackRejectsDifferentArtist() async throws {
+        let transport = StubTransport { request in
+            if request.url!.path.contains("searchMusic") {
+                return Data(#"{"abslist":[{"MUSICRID":"MUSIC_456","SONGNAME":"Song","ARTIST":"Unrelated","DURATION":"240"}]}"#.utf8)
+            }
+            throw URLError(.cannotConnectToHost)
+        }
+        do {
+            _ = try await MusicService(transport: transport).resolve(Track(sourceId: "123", title: "Song", artist: "Artist"))
+            XCTFail("Must not substitute a different artist")
+        } catch {}
+        let requests = await transport.requests
+        XCTAssertFalse(requests.contains { $0.url?.host == "mobi.kuwo.cn" })
+    }
+
     func testPreviewRejectedAndMatchingFallbackKeepsOriginalIdentity() async throws {
         let transport = StubTransport { request in
             let path = request.url!.path
@@ -173,7 +209,7 @@ final class MusicServiceTests: XCTestCase {
             XCTFail("Must reject unrelated recordings")
         } catch {}
         let count = await transport.requests.count
-        XCTAssertEqual(count, 10)
+        XCTAssertEqual(count, 11) // Nine provider tiers plus full-credit and title-only searches.
     }
 
     func testChartsClassifyAndParseLegacySimilarSongFields() async throws {

@@ -694,7 +694,7 @@
           3,
           1
         ],
-        "avoidTrackIds": ["netease:s1"],
+        "avoidTrackIds": [],
         "queue": [
           "netease:0",
           "netease:1",
@@ -1028,10 +1028,7 @@
           1,
           0
         ],
-        "avoidTrackIds": [
-          "netease:n1",
-          "netease:n2"
-        ],
+        "avoidTrackIds": [],
         "queue": [
           "netease:0",
           "netease:1",
@@ -1976,7 +1973,7 @@
           2,
           1
         ],
-        "avoidTrackIds": ["netease:s1"],
+        "avoidTrackIds": [],
         "queue": [
           "netease:0",
           "netease:1",
@@ -2706,7 +2703,7 @@
         ],
         "ranked": [
           {
-            "score": 5,
+            "score": 23,
             "stableKey": "songb::y",
             "id": "netease:b"
           },
@@ -2716,7 +2713,7 @@
             "id": "netease:c"
           },
           {
-            "score": -72,
+            "score": -28,
             "stableKey": "songa::x",
             "id": "netease:a"
           }
@@ -2726,11 +2723,7 @@
           1,
           0
         ],
-        "avoidTrackIds": [
-          "netease:n1",
-          "netease:n2",
-          "netease:p1"
-        ],
+        "avoidTrackIds": [],
         "queue": [
           "netease:b",
           "netease:c",
@@ -2881,11 +2874,6 @@
             "score": 5,
             "stableKey": "new::a",
             "id": "netease:b"
-          },
-          {
-            "score": 5,
-            "stableKey": "samesong::a",
-            "id": "kuwo:different"
           },
           {
             "score": 5,
@@ -3281,9 +3269,9 @@
         "avoidTrackIds": [],
         "queue": [
           "netease:a",
+          "netease:b",
           "netease:c",
-          "netease:d",
-          "netease:b"
+          "netease:d"
         ]
       },
       "name": "balance-multiple-seeds"
@@ -3541,11 +3529,6 @@
         "ranked": [
           {
             "score": 5,
-            "stableKey": "song2::artist 2",
-            "id": "netease:2"
-          },
-          {
-            "score": 5,
             "stableKey": "song4::artist 4",
             "id": "netease:4"
           },
@@ -3578,10 +3561,10 @@
         "avoidTrackIds": [
           "netease:0",
           "netease:1",
+          "netease:2",
           "netease:3"
         ],
         "queue": [
-          "netease:2",
           "netease:4",
           "netease:5",
           "netease:6",
@@ -3845,18 +3828,28 @@
           "netease:s3"
         ],
         "negativeTrackIds": [],
-        "ranked": [{
-          "score": 5,
-          "stableKey": "other::b",
-          "id": "netease:y"
-        }],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "other::b",
+            "id": "netease:y"
+          },
+          {
+            "score": -11,
+            "stableKey": "hello::a.b",
+            "id": "kuwo:x"
+          }
+        ],
         "targets": [
           4,
           2,
           1
         ],
-        "avoidTrackIds": ["netease:old"],
-        "queue": ["netease:y"]
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:y",
+          "kuwo:x"
+        ]
       },
       "name": "recent-exposure-cross-source"
     }
@@ -3990,7 +3983,10 @@
         }
       ],
       "expected": {
-        "recentTrackKeys": [],
+        "recentTrackKeys": [
+          "songmild::artistmild",
+          "songedge::artistedge"
+        ],
         "artists": [
           {
             "negative": 2,
@@ -4069,7 +4065,7 @@
         }
       ],
       "expected": {
-        "recentTrackKeys": [],
+        "recentTrackKeys": ["songs1::a"],
         "artists": [{
           "negative": 2,
           "plays": 0,
@@ -4129,7 +4125,7 @@
         }
       ],
       "expected": {
-        "recentTrackKeys": [],
+        "recentTrackKeys": ["songs1::a"],
         "artists": [{
           "negative": 4,
           "plays": 0,
@@ -4194,7 +4190,7 @@
         }
       ],
       "expected": {
-        "recentTrackKeys": [],
+        "recentTrackKeys": ["songs1::a"],
         "artists": [{
           "negative": 0,
           "plays": 0,

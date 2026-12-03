@@ -33,6 +33,8 @@ data class AiRecommendationUiState(
     val suggestionCount: Int = 0,
     val skippedCount: Int = 0,
     val feedbackNotice: AiFeedbackNotice? = null,
+    /** 用户当前选择的收听诉求（预设或自定义），null 表示「懂我」自动判断。 */
+    val steerLabel: String? = null,
 )
 
 data class AiFeedbackNotice(

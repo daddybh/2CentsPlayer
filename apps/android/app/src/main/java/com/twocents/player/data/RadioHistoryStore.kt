@@ -7,6 +7,7 @@ import org.json.JSONObject
 
 class RadioHistoryStore(
     private val preferences: SharedPreferences,
+    private val database: PlaybackHistoryDatabase? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     @Synchronized
@@ -16,8 +17,8 @@ class RadioHistoryStore(
         if (retainedEvents.size != storedEvents.size) {
             persistEvents(retainedEvents)
         }
-        val storedExposures = readExposures()
-        val retainedExposures = pruneAndBoundExposures(storedExposures, nowMs)
+        val storedExposures = database?.recent(nowMs) ?: readExposures()
+        val retainedExposures = if (database != null) storedExposures else pruneAndBoundExposures(storedExposures, nowMs)
         if (retainedExposures.size != storedExposures.size) {
             persistExposures(retainedExposures)
         }
@@ -74,7 +75,7 @@ class RadioHistoryStore(
 
         val recentSignals = (
             effectiveEvents.map { event ->
-                RecentSignal(event.trackId, event.artistKey, event.timestampMs, "")
+                RecentSignal(event.trackId, event.artistKey, event.timestampMs, if (event.title.isBlank()) "" else radioStableTrackKey(event.title, event.artist))
             } + retainedExposures.map { exposure ->
                 RecentSignal(
                     exposure.trackId,
@@ -85,7 +86,9 @@ class RadioHistoryStore(
             }
         ).sortedByDescending(RecentSignal::timestampMs)
 
+        val memory = loadMemory(nowMs)
         return RadioHistorySnapshot(
+            evaluatedAtMs = nowMs,
             events = effectiveEvents,
             positiveTrackIds = positiveTrackIds,
             negativeTrackIds = negativeTrackIds,
@@ -96,8 +99,72 @@ class RadioHistoryStore(
                 .filter(String::isNotBlank)
                 .distinct(),
             recentArtistKeys = recentSignals.map(RecentSignal::artistKey).distinct(),
-            tasteProfile = readTasteProfile(),
+            tasteProfile = readTasteProfile().copy(memoryPrompt = memory.prompt(), recentSearchQueries = memory.recentSearchQueries(nowMs), memory = memory),
+            listeningContext = RadioListeningContextBuilder.build(
+                nowMs = nowMs,
+                memory = memory,
+                events = retainedEvents,
+                exposures = retainedExposures,
+                unplayableKeys = readUnplayable(nowMs).keys,
+                steer = loadSteer(nowMs),
+            ),
         )
+    }
+
+    @Synchronized
+    fun loadSteer(nowMs: Long = clock()): RadioSteer? {
+        val raw = preferences.getString(KEY_STEER, null) ?: return null
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return RadioSteer(
+            label = json.optString("label"),
+            prompt = json.optString("prompt"),
+            searchQuery = json.optString("searchQuery"),
+            prefersNovelty = json.optBoolean("prefersNovelty"),
+            setAtMs = json.optLong("setAtMs"),
+        ).takeIf { it.isActiveAt(nowMs) }
+    }
+
+    @Synchronized
+    fun saveSteer(steer: RadioSteer?) {
+        if (steer == null || steer.label.isBlank()) {
+            preferences.edit().remove(KEY_STEER).apply()
+            return
+        }
+        preferences.edit().putString(
+            KEY_STEER,
+            JSONObject().put("label", steer.label).put("prompt", steer.prompt)
+                .put("searchQuery", steer.searchQuery).put("prefersNovelty", steer.prefersNovelty)
+                .put("setAtMs", steer.setAtMs).toString(),
+        ).apply()
+        if (steer.searchQuery.isNotBlank() && PRESET_LABELS.none { it == steer.label }) {
+            remember("steer", steer.label, "", steer.setAtMs, clock())
+        }
+    }
+
+    /** 音源不可用的歌曲在 3 天内不再推荐（跨音源键），避免每轮都挑到放不了的歌。 */
+    @Synchronized
+    fun recordUnplayable(tracks: Collection<Track>) {
+        if (tracks.isEmpty()) return
+        val nowMs = clock()
+        val existing = readUnplayable(nowMs).toMutableMap()
+        tracks.forEach { track ->
+            track.radioStableTrackKey().takeIf(String::isNotBlank)?.let { existing[it] = nowMs }
+        }
+        val bounded = existing.entries.sortedByDescending { it.value }.take(MAX_UNPLAYABLE)
+        val json = JSONObject()
+        bounded.forEach { json.put(it.key, it.value) }
+        preferences.edit().putString(KEY_UNPLAYABLE, json.toString()).apply()
+    }
+
+    private fun readUnplayable(nowMs: Long): Map<String, Long> {
+        val raw = preferences.getString(KEY_UNPLAYABLE, null) ?: return emptyMap()
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        return buildMap {
+            json.keys().forEach { key ->
+                val at = json.optLong(key)
+                if (nowMs - at in 0..UNPLAYABLE_TTL_MS) put(key, at)
+            }
+        }
     }
 
     @Synchronized
@@ -105,6 +172,7 @@ class RadioHistoryStore(
         val nowMs = clock()
         val retainedEvents = pruneAndBound(readEvents() + event, nowMs)
         persistEvents(retainedEvents)
+        rememberFeedback(event, nowMs)
         applyFeedbackToTasteProfile(event, nowMs)
     }
 
@@ -112,6 +180,12 @@ class RadioHistoryStore(
     fun recordExposure(event: RadioExposureEvent) {
         if (event.trackId.isBlank() || event.artistKey.isBlank()) return
         val nowMs = clock()
+        remember("play", event.title, event.artist, event.timestampMs, nowMs, "recommendation")
+        if (database != null) {
+            database.record(event, "radio", nowMs)
+            applyExposureToTasteProfile(event, nowMs)
+            return
+        }
         val retainedExposures = pruneAndBoundExposures(
             events = readExposures().filterNot { it.trackId == event.trackId } + event,
             nowMs = nowMs,
@@ -127,12 +201,15 @@ class RadioHistoryStore(
     @Synchronized
     fun recordTasteFeedback(event: RadioFeedbackEvent) {
         if (event.trackId.isBlank() && event.artistKey.isBlank()) return
+        rememberFeedback(event, clock())
         applyFeedbackToTasteProfile(event, event.timestampMs)
     }
 
     @Synchronized
     fun recordTasteExposure(event: RadioExposureEvent) {
         if (event.trackId.isBlank() || event.artistKey.isBlank()) return
+        remember("play", event.title, event.artist, event.timestampMs, clock(), "ordinary")
+        database?.record(event, "ordinary", clock())
         applyExposureToTasteProfile(event, event.timestampMs)
     }
 
@@ -153,6 +230,7 @@ class RadioHistoryStore(
         val removedEvent = events.removeAt(eventIndex)
         val nowMs = clock()
         persistEvents(pruneAndBound(events, nowMs))
+        remember("undoNegative", removedEvent.title, removedEvent.artist, nowMs, nowMs)
         applyFeedbackUndoToTasteProfile(removedEvent, nowMs)
         return true
     }
@@ -188,6 +266,46 @@ class RadioHistoryStore(
         preferences.edit().putString(KEY_RECENT_SEED_IDS, array.toString()).apply()
     }
 
+    @Synchronized
+    fun recordSearch(query: String) {
+        if (query.isNotBlank()) remember("search", query.trim(), "", clock(), clock())
+    }
+
+    private fun loadMemory(now: Long): PreferenceMemory {
+        val stored = preferences.getString("preference_memory_v1", null)
+        val memory = PreferenceMemory(stored)
+        if (!preferences.getBoolean("preference_memory_backfilled_v1", false)) {
+            // Newer events are already represented, including any daily aggregates.
+            val cutoff = (memory.today + memory.summaries).minOfOrNull { it.firstMs } ?: Long.MAX_VALUE
+            readEvents().filter { it.timestampMs < cutoff }.forEach { event ->
+                memory.record(event.type.name, event.title, event.artist, event.timestampMs, now,
+                    event.positionMs, event.durationMs, event.observedPlayedMs, event.origin)
+            }
+            readExposures().filter { it.timestampMs < cutoff }.forEach { event ->
+                memory.record("play", event.title, event.artist, event.timestampMs, now, origin = "legacy")
+            }
+            preferences.edit().putString("preference_memory_v1", memory.json())
+                .putBoolean("preference_memory_backfilled_v1", true).apply()
+        }
+        memory.compact(now)
+        val updated = memory.json()
+        if (updated != stored) preferences.edit().putString("preference_memory_v1", updated).apply()
+        return memory
+    }
+
+    private fun rememberFeedback(event: RadioFeedbackEvent, now: Long) {
+        val memory = PreferenceMemory(preferences.getString("preference_memory_v1", null))
+        memory.record(event.type.name, event.title, event.artist, event.timestampMs, now,
+            event.positionMs, event.durationMs, event.observedPlayedMs, event.origin)
+        preferences.edit().putString("preference_memory_v1", memory.json()).apply()
+    }
+
+    private fun remember(kind: String, subject: String, artist: String, timestamp: Long, now: Long, origin: String = "unknown") {
+        val memory = PreferenceMemory(preferences.getString("preference_memory_v1", null))
+        memory.record(kind, subject, artist, timestamp, now, origin = origin)
+        preferences.edit().putString("preference_memory_v1", memory.json()).apply()
+    }
+
     private fun readEvents(): List<RadioFeedbackEvent> {
         val raw = preferences.getString(KEY_EVENTS, null) ?: return emptyList()
         val jsonArray = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
@@ -208,6 +326,10 @@ class RadioHistoryStore(
                         timestampMs = item.optLong(KEY_TIMESTAMP_MS),
                         title = item.optString(KEY_TITLE).trim(),
                         artist = item.optString(KEY_ARTIST).trim(),
+                        positionMs = item.optLong("positionMs").takeIf { item.has("positionMs") },
+                        durationMs = item.optLong("durationMs").takeIf { item.has("durationMs") },
+                        observedPlayedMs = item.optLong("observedPlayedMs").takeIf { item.has("observedPlayedMs") },
+                        origin = item.optString("origin", "unknown"),
                     ),
                 )
             }
@@ -215,6 +337,11 @@ class RadioHistoryStore(
     }
 
     private fun readExposures(): List<RadioExposureEvent> {
+        database?.let { return it.recent(clock()) }
+        return readLegacyExposures()
+    }
+
+    private fun readLegacyExposures(): List<RadioExposureEvent> {
         val raw = preferences.getString(KEY_EXPOSURES, null) ?: return emptyList()
         val jsonArray = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         return buildList(jsonArray.length()) {
@@ -269,6 +396,10 @@ class RadioHistoryStore(
                     .put(KEY_TRACK_ID, event.trackId)
                     .put(KEY_ARTIST_KEY, event.artistKey)
                     .put(KEY_TYPE, event.type.name)
+                    .put("positionMs", event.positionMs)
+                    .put("durationMs", event.durationMs)
+                    .put("observedPlayedMs", event.observedPlayedMs)
+                    .put("origin", event.origin)
                     .put(KEY_TIMESTAMP_MS, event.timestampMs)
                     .put(KEY_TITLE, event.title)
                     .put(KEY_ARTIST, event.artist),
@@ -541,7 +672,11 @@ class RadioHistoryStore(
         const val MAX_EXPOSURE_AGE_MS = 14L * 24L * 60L * 60L * 1000L
         const val MILD_NEGATIVE_EFFECTIVE_AGE_MS = 7L * 24L * 60L * 60L * 1000L
         const val MAX_RECENT_SEEDS = 9
-
+        const val UNPLAYABLE_TTL_MS = 3L * 24L * 60L * 60L * 1000L
+        private const val MAX_UNPLAYABLE = 300
+        private const val KEY_STEER = "radio_steer_v1"
+        private const val KEY_UNPLAYABLE = "radio_unplayable_v1"
+        private val PRESET_LABELS = RadioSteer.PRESETS.map { it.label }
         private const val PREFERENCES_NAME = "two_cents_player"
         private const val KEY_EVENTS = "radio_feedback_events_v1"
         private const val KEY_EXPOSURES = "radio_track_exposures_v1"
@@ -569,7 +704,13 @@ class RadioHistoryStore(
 
         fun fromContext(context: Context): RadioHistoryStore {
             val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-            return RadioHistoryStore(preferences)
+            // JVM 单元测试中的 Context 不支持 SQLite；退回 SharedPreferences 播放流水。
+            val database = runCatching {
+                PlaybackHistoryDatabase(context).also { db ->
+                    db.migrateLegacy(RadioHistoryStore(preferences).readLegacyExposures())
+                }
+            }.getOrNull()
+            return RadioHistoryStore(preferences, database)
         }
     }
 

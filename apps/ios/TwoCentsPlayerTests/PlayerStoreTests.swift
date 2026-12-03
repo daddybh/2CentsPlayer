@@ -103,6 +103,58 @@ final class PlayerStoreTests: XCTestCase {
         await first.value
         XCTAssertEqual(model.tracks.first?.title, "new")
     }
+
+    func testSteerStartsAndReplansRadioKeepingCurrentTrack() async throws {
+        let storage = storage()
+        defer { try? FileManager.default.removeItem(at: storage.url.deletingLastPathComponent()) }
+        let music = PreviewMusicService()
+        let recommender = StubRecommender()
+        let store = PlayerStore(music: music, storage: storage, systemIntegration: false, recommender: recommender)
+        let fav = Track(sourceId: "fav", title: "Fav", artist: "Artist", durationMs: 180_000)
+        store.toggleFavorite(fav)
+
+        store.setRadioSteer(label: "放松")
+        for _ in 0..<200 where !store.radioActive || store.radioLoading {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        store.pause()
+        XCTAssertTrue(store.radioActive)
+        XCTAssertEqual(store.radioSteerLabel, "放松")
+        XCTAssertEqual(store.current?.sourceId, "b1-0")
+        XCTAssertTrue(store.queue.tracks.contains { $0.sourceId == "b1-1" })
+
+        store.setRadioSteer(label: "粤语")
+        for _ in 0..<200 where store.radioLoading || store.queue.tracks.count <= 1 || store.queue.tracks.contains(where: { $0.sourceId == "b1-1" }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        store.pause()
+        XCTAssertEqual(store.radioSteerLabel, "粤语")
+        XCTAssertEqual(store.current?.sourceId, "b1-0")
+        XCTAssertFalse(store.queue.tracks.contains { $0.sourceId == "b1-1" })
+        XCTAssertFalse(store.queue.tracks.contains { $0.sourceId == "b1-2" })
+        XCTAssertGreaterThan(store.queue.tracks.count, 1)
+        XCTAssertTrue(store.radio.session?.discardedTrackIds.contains("netease:b1-1") == true)
+        XCTAssertTrue(store.radio.session?.discardedTrackIds.contains("netease:b1-2") == true)
+    }
+}
+
+private actor StubRecommender: RadioRecommending {
+    private var batch = 0
+    func replenish(settings: RecommendationSettings, apiKey: String, favorites: [Track], history: RadioHistorySnapshot,
+                   session: RadioSession, minimum: Int, fastStart: Bool) async throws -> RadioReplenishment {
+        batch += 1
+        let prefix = "b\(batch)"
+        let count = fastStart ? 3 : 5
+        let recs = (0..<count).map {
+            RadioRecommendation(track: Track(sourceId: "\(prefix)-\($0)", title: "\(prefix)-\($0)", artist: "Artist \($0)", durationMs: 180_000), reason: "测试")
+        }
+        var updated = session
+        updated.queuedRecommendations += recs
+        if let steer = history.listeningContext.steer {
+            updated.statusLabel = "按「\(steer.label)」挑选"
+        }
+        return RadioReplenishment(appended: recs, suggestionCount: recs.count, updatedSession: updated, exposedSeedIds: favorites.map(\.id), attempts: 1, aiRequests: 0)
+    }
 }
 
 private actor ControlledMusic: MusicServing {

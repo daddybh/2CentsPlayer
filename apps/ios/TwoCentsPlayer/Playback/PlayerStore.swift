@@ -29,6 +29,7 @@ final class PlayerStore {
     var radioActive: Bool { radio.active }
     var radioLoading: Bool { radio.loading }
     var radioMessage: String { radio.message }
+    var radioSteerLabel: String? { radio.steerLabel }
     var reasons: [String: String] { radio.reasons }
     var errorMessage: String?
     var settings: RecommendationSettings
@@ -119,6 +120,7 @@ final class PlayerStore {
                 guard let self, self.player.currentItem != nil else { return }
                 let time = self.player.currentTime()
                 if time.seconds.isFinite { self.position = max(0, time.seconds) }
+                if let track = self.current { self.radio.observeProgress(track, positionMs: Int64(self.position * 1000), isPlaying: self.player.rate > 0) }
                 if self.rejectShortAudioIfNeeded() { return }
                 if let duration = self.player.currentItem?.duration.seconds, duration.isFinite, duration > 0 { self.duration = duration }
                 if self.isPlaying && self.position > 0, let track = self.current { self.radio.expose(track) }
@@ -194,12 +196,21 @@ final class PlayerStore {
         if manual, let track = current { radio.skip(track, positionMs: Int(position * 1000), durationMs: Int(duration * 1000)) }
         let nextIndex: Int
         if radioActive {
-            let excluded = (radio.session?.unavailableTrackIds ?? []).union(radio.session?.skippedTrackIds ?? [])
+            let excluded = (radio.session?.unavailableTrackIds ?? [])
+                .union(radio.session?.skippedTrackIds ?? [])
+                .union(radio.session?.discardedTrackIds ?? [])
             nextIndex = queue.tracks.indices.dropFirst(queue.index + 1).first { !excluded.contains(queue.tracks[$0].id) } ?? queue.tracks.count
         } else { nextIndex = queue.tracks.isEmpty ? 0 : (queue.index + 1) % queue.tracks.count }
         guard queue.select(nextIndex) else {
             pause()
             if radioActive { advanceAfterRefill = true; refillRadio(force: true) }
+            return
+        }
+        if manual && radio.shouldReplanAfterSkip {
+            // 连续早跳：当前方向不对。只保留马上要播的一首，其余推荐作废并立刻换方向。
+            let retained = Array(queue.tracks.prefix(nextIndex + 1))
+            replanRadioQueue(retained: retained, statusLabel: "收到，换个方向…", startingAt: queue.tracks[nextIndex].id)
+            beginCurrent()
             return
         }
         beginCurrent()
@@ -503,6 +514,35 @@ final class PlayerStore {
 
     func undoRadioDislike() { _ = radio.undoDislike(); persist() }
 
+    /// 设置收听诉求：预设标签（放松、粤语…）、自定义一句话，或 nil 回到「懂我」。
+    /// 电台进行中时保留当前歌曲，立即按新诉求重排后续队列；未开启时直接开播。
+    func setRadioSteer(label: String?, customText: String? = nil) {
+        guard radio.updateSteer(label: label, customText: customText) else { return }
+        persist()
+        guard !favorites.isEmpty else { return }
+        let status = radio.steerLabel.map { "按「\($0)」重新挑选…" } ?? "回到懂你模式…"
+        if radioActive {
+            let retained = queue.tracks.isEmpty ? [] : Array(queue.tracks.prefix(min(queue.tracks.count, queue.index + 1)))
+            replanRadioQueue(retained: retained, statusLabel: status, startingAt: current?.id)
+        } else if !radioLoading {
+            startRadio(autoplay: true)
+        }
+    }
+
+    private func replanRadioQueue(retained: [Track], statusLabel: String, startingAt startId: String?) {
+        let retainedIds = Set(retained.map(\.id))
+        prefetchTask?.cancel()
+        radioGeneration = UUID()
+        radioTask?.cancel()
+        radioTask = nil
+        radio.replan(retainedIds: retainedIds, statusLabel: statusLabel)
+        if !retained.isEmpty, let targetId = startId ?? retained.first?.id {
+            queue.replace(retained, startingAt: targetId)
+        }
+        persist()
+        refillRadio(force: true)
+    }
+
     func loadAPIKey() throws -> String { try keychain.load() }
     private func recommendationKey() -> String {
         do { return try keychain.load() }
@@ -584,10 +624,12 @@ final class PlayerStore {
                 guard !Task.isCancelled, self.radioGeneration == token else { return }
                 if !tracks.isEmpty {
                     let oldId = self.current?.id
+                    let queuedIds = Set(self.radio.session?.queuedRecommendations.map(\.track.id) ?? [])
                     let unavailable = self.radio.session?.unavailableTrackIds ?? []
                     let skipped = self.radio.session?.skippedTrackIds ?? []
+                    let discarded = self.radio.session?.discardedTrackIds ?? []
                     let retained = self.queue.tracks.dropFirst(self.queue.index).filter {
-                        $0.id == oldId || (!unavailable.contains($0.id) && !skipped.contains($0.id))
+                        $0.id == oldId || (queuedIds.contains($0.id) && !unavailable.contains($0.id) && !skipped.contains($0.id) && !discarded.contains($0.id))
                     }
                     self.queue.replace(Array(retained) + tracks.map(\.track), startingAt: oldId ?? tracks[0].track.id)
                     if self.advanceAfterRefill {

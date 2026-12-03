@@ -90,6 +90,9 @@ internal fun ListeningHomeScreen(
     onSelectFavorite: (Track) -> Unit,
     onSelectQueueTrack: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    radioSteerLabel: String? = null,
+    onSelectSteer: (String?) -> Unit = {},
+    onCustomSteer: (String) -> Unit = {},
 ) {
     val upcoming = remember(playbackState.playlist, playbackState.currentIndex, isRadioActive) {
         upcomingTracks(
@@ -151,6 +154,17 @@ internal fun ListeningHomeScreen(
                     onClick = onToggleRadio,
                     modifier = Modifier.widthIn(max = 720.dp),
                 )
+            }
+
+            if (favoriteTracks.isNotEmpty()) {
+                item(key = "home-steer") {
+                    RadioSteerChips(
+                        selectedLabel = radioSteerLabel,
+                        onSelect = onSelectSteer,
+                        onCustom = onCustomSteer,
+                        modifier = Modifier.widthIn(max = 720.dp),
+                    )
+                }
             }
 
             item(key = "home-shortcuts") {

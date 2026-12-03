@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1476" viewBox="0 0 1080 1476" role="img" aria-labelledby="title desc">
+<title id="title">探索电台的推荐接口与数据流</title>
+<desc id="desc">Android 快速起播可以直接使用网易相似歌曲。常规补歌先向音乐源检索候选，再调用 DeepSeek 的 chat/completions。图中列出接口、请求参数、返回字段，以及 2026 年 11 月 24 日真机请求中的歌曲映射与入队结果。</desc>
+<rect width="1080" height="1476" fill="#f7f6ef"/>
+<text x="46" y="42" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="bold" fill="#326750" xml:space="preserve">2CENTSPLAYER  /  ANDROID</text>
+<text x="828" y="42" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="bold" fill="#326750" xml:space="preserve">真机记录    2026.11.24</text>
+<text x="44" y="100" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="43" font-weight="bold" fill="#173b34" xml:space="preserve">探索电台怎样调用接口选歌</text>
+<text x="46" y="139" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="normal" fill="#173b34" xml:space="preserve">收藏与播放反馈决定探索尺度。手机负责找歌、验证和编排，DeepSeek 负责给候选排序。</text>
+<rect x="44" y="170" width="992" height="72" rx="12" fill="#e5efe4" stroke="#cad8cd"/>
+<text x="65" y="200" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="bold" fill="#173b34" xml:space="preserve">本轮策略</text>
+<text x="180" y="200" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">最多 3 首不同歌手的收藏作为种子。根据近期反馈调整「稳妥 / 相近 / 惊喜」参考比例。</text>
+<text x="180" y="226" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">连续负反馈  5 / 1 / 0　　　　常态  4 / 2 / 1　　　　收藏或重播后可扩展至  3 / 3 / 1</text>
+<rect x="44" y="264" width="992" height="94" rx="12" fill="#fffefa" stroke="#cad8cd"/>
+<text x="65" y="298" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="bold" fill="#173b34" xml:space="preserve">快速起播</text>
+<text x="180" y="298" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#173b34" xml:space="preserve">POST  music.163.com/api/v1/discovery/simiSong</text>
+<text x="180" y="329" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">表单传 songid、offset=0、limit，取回相似歌曲列表，可直接重排起播。常规补歌不足时也可走此路。</text>
+<text x="45" y="410" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="25" font-weight="bold" fill="#173b34" xml:space="preserve">常规补歌</text>
+<text x="180" y="409" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">手机先并行获取搜索候选和热榜候选，再向模型发起一次排序请求。</text>
+<rect x="44" y="435" width="992" height="295" rx="12" fill="#fffefa" stroke="#cad8cd"/>
+<text x="66" y="468" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="bold" fill="#326750" xml:space="preserve">音乐来源</text>
+<text x="220" y="468" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="bold" fill="#326750" xml:space="preserve">接口与主要参数</text>
+<text x="839" y="468" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="bold" fill="#326750" xml:space="preserve">返回给手机</text>
+<path d="M64 483L1016 483" fill="none" stroke="#c4d1c6" stroke-width="1.5"/>
+<text x="66" y="511" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="bold" fill="#173b34" xml:space="preserve">网易云搜歌</text>
+<text x="220" y="511" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#173b34" xml:space="preserve">POST  music.163.com/api/cloudsearch/pc</text>
+<text x="220" y="533" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">s=关键词，type=1，limit，offset</text>
+<text x="839" y="511" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">歌曲列表</text>
+<text x="66" y="569" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="bold" fill="#173b34" xml:space="preserve">酷我搜歌</text>
+<text x="220" y="569" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#173b34" xml:space="preserve">GET   www.kuwo.cn/search/searchMusicBykeyWord</text>
+<text x="220" y="591" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">all=关键词，pn=页码，rn=数量，ft=music，rformat=json</text>
+<text x="839" y="569" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">歌曲列表</text>
+<text x="66" y="627" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="bold" fill="#173b34" xml:space="preserve">网易歌手作品</text>
+<text x="220" y="627" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#173b34" xml:space="preserve">POST  /api/cloudsearch/pc   →   GET  /api/artist/{id}</text>
+<text x="220" y="649" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">网易云先用 s=歌手名、type=100 查歌手，匹配名字后用 id 取作品</text>
+<text x="839" y="627" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">歌手及热门作品</text>
+<text x="66" y="685" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="bold" fill="#173b34" xml:space="preserve">网易榜单</text>
+<text x="220" y="685" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#173b34" xml:space="preserve">GET   /api/toplist/detail   →   GET  /api/v6/playlist/detail</text>
+<text x="220" y="707" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">网易云先取榜单目录，再传 id=榜单 ID、n=数量取榜内歌曲</text>
+<text x="839" y="685" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">榜单及歌曲列表</text>
+<path d="M540 730L540 753" fill="none" stroke="#40785c" stroke-width="1.5"/>
+<path d="M535 751h10l-5 7z" fill="#40785c"/>
+<rect x="44" y="759" width="992" height="401" rx="12" fill="#193d33" stroke="#193d33"/>
+<text x="65" y="799" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="25" font-weight="bold" fill="#ffffff" xml:space="preserve">手机 → DeepSeek</text>
+<text x="65" y="837" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#a3dcb4" xml:space="preserve">POST  https://api.deepseek.com/v1/chat/completions</text>
+<text x="65" y="863" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">Authorization: Bearer &lt;Access Key&gt;     Content-Type: application/json</text>
+<path d="M65 881L1015 881" fill="none" stroke="#477061" stroke-width="1.5"/>
+<text x="65" y="914" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="bold" fill="#ffffff" xml:space="preserve">请求体 · 消息正文缩写</text>
+<text x="585" y="914" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="bold" fill="#ffffff" xml:space="preserve">响应 · 读取 choices[0].message.content</text>
+<path d="M560 900L560 1137" fill="none" stroke="#477061" stroke-width="1.5"/>
+<text x="65" y="945" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">{</text>
+<text x="65" y="967" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">  &quot;model&quot;: &quot;deepseek-v4-flash&quot;,</text>
+<text x="65" y="989" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">  &quot;stream&quot;: false,</text>
+<text x="65" y="1011" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">  &quot;thinking&quot;: {&quot;type&quot;:&quot;disabled&quot;},</text>
+<text x="65" y="1033" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">  &quot;messages&quot;: [</text>
+<text x="65" y="1055" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">    {&quot;role&quot;:&quot;system&quot;,&quot;content&quot;:&quot;选歌规则…&quot;},</text>
+<text x="65" y="1077" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">    {&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;134 首候选等…&quot;}</text>
+<text x="65" y="1099" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">  ]</text>
+<text x="65" y="1121" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">}</text>
+<text x="585" y="945" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#a3dcb4" xml:space="preserve">HTTP 200   ·   3.46 秒   ·   14 首</text>
+<text x="585" y="967" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">model = deepseek-flash</text>
+<text x="585" y="989" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">content 内的 JSON（节选）</text>
+<text x="585" y="1011" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">{&quot;recommendations&quot;:[{</text>
+<text x="585" y="1033" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">  &quot;candidateId&quot;: &quot;cand_1&quot;,</text>
+<text x="585" y="1055" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">  &quot;reason&quot;: &quot;与刚单曲循环的Low Low Low完全同曲…&quot;,</text>
+<text x="585" y="1077" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">  &quot;bucket&quot;: &quot;safe&quot;</text>
+<text x="585" y="1099" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#effaf4" xml:space="preserve">}]}</text>
+<text x="585" y="1135" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#a3dcb4" xml:space="preserve">输入 16,177 tokens   /   输出 435 tokens</text>
+<path d="M540 1160L540 1183" fill="none" stroke="#40785c" stroke-width="1.5"/>
+<path d="M535 1181h10l-5 7z" fill="#40785c"/>
+<rect x="44" y="1189" width="992" height="124" rx="12" fill="#fffefa" stroke="#cad8cd"/>
+<text x="65" y="1223" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="25" font-weight="bold" fill="#173b34" xml:space="preserve">手机把模型返回的编号换回真实歌曲</text>
+<text x="66" y="1253" font-family="Menlo, Consolas, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#173b34" xml:space="preserve">cand_1  →  netease:3462421933  →  Low Low Low The Musical · Music 2 Win</text>
+<text x="66" y="1285" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">池内按编号查表。池外最多 4 首，用歌名和歌手搜索验证，再按模型名次、兴趣、疲劳与歌手重复程度重排。</text>
+<path d="M540 1313L540 1336" fill="none" stroke="#40785c" stroke-width="1.5"/>
+<path d="M535 1334h10l-5 7z" fill="#40785c"/>
+<rect x="44" y="1342" width="992" height="103" rx="12" fill="#f6e7d6" stroke="#e1c4a6"/>
+<text x="65" y="1374" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="15" font-weight="bold" fill="#935024" xml:space="preserve">最终队列  /  11 月 24 日 23:28 的请求</text>
+<text x="65" y="1405" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="bold" fill="#173b34" xml:space="preserve">两个 Musical 版本排在模型结果前两位，随后三首的标题也带 Low。</text>
+<text x="65" y="1431" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="normal" fill="#415e54" xml:space="preserve">五首最终连续出现在手机保存的 9 首队列中，占第 4–8 位。之后的听完、跳过、收藏与重播会影响下一轮。</text>
+</svg>

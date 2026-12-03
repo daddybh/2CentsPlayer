@@ -616,23 +616,25 @@
           "matchedSeedIds": []
         }
       ],
-      "operations": [{
-        "inRadio": true,
-        "action": "feedback",
-        "track": {
-          "sourceId": "s1",
-          "coverUrl": "",
-          "audioUrl": "",
-          "artist": "A",
-          "album": "",
-          "source": "netease",
-          "id": "netease:s1",
-          "title": "Song s1",
-          "durationMs": 180000
-        },
-        "type": "STRONG_POSITIVE",
-        "timestampMs": 2000000000000
-      }],
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_POSITIVE",
+          "timestampMs": 2000000000000
+        }
+      ],
       "session": {},
       "expected": {
         "boundary": "EXPANDING",
@@ -694,7 +696,7 @@
           3,
           1
         ],
-        "avoidTrackIds": ["netease:s1"],
+        "avoidTrackIds": [],
         "queue": [
           "netease:0",
           "netease:1",
@@ -1028,10 +1030,7 @@
           1,
           0
         ],
-        "avoidTrackIds": [
-          "netease:n1",
-          "netease:n2"
-        ],
+        "avoidTrackIds": [],
         "queue": [
           "netease:0",
           "netease:1",
@@ -1265,7 +1264,9 @@
       ],
       "operations": [],
       "session": {
-        "favoritedTrackIds": ["netease:s4"],
+        "favoritedTrackIds": [
+          "netease:s4"
+        ],
         "recentSeedIds": [
           "netease:s1",
           "netease:s2",
@@ -1923,7 +1924,9 @@
           "netease:s3",
           "netease:s4"
         ],
-        "negativeTrackIds": ["netease:s1"],
+        "negativeTrackIds": [
+          "netease:s1"
+        ],
         "ranked": [
           {
             "score": 5,
@@ -1976,7 +1979,7 @@
           2,
           1
         ],
-        "avoidTrackIds": ["netease:s1"],
+        "avoidTrackIds": [],
         "queue": [
           "netease:0",
           "netease:1",
@@ -2469,12 +2472,16 @@
             "title": "Song m2",
             "durationMs": 180000
           },
-          "matchedSeedIds": ["netease:s2"]
+          "matchedSeedIds": [
+            "netease:s2"
+          ]
         },
         {
           "bucket": "safe",
           "reason": "reason m1",
-          "retrievalSources": ["third"],
+          "retrievalSources": [
+            "third"
+          ],
           "sourceRank": 0,
           "track": {
             "sourceId": "m1",
@@ -2487,7 +2494,9 @@
             "title": "Song m1",
             "durationMs": 180000
           },
-          "matchedSeedIds": ["netease:s2"]
+          "matchedSeedIds": [
+            "netease:s2"
+          ]
         }
       ],
       "operations": [],
@@ -2706,7 +2715,7 @@
         ],
         "ranked": [
           {
-            "score": 5,
+            "score": 23,
             "stableKey": "songb::y",
             "id": "netease:b"
           },
@@ -2716,7 +2725,7 @@
             "id": "netease:c"
           },
           {
-            "score": -72,
+            "score": -28,
             "stableKey": "songa::x",
             "id": "netease:a"
           }
@@ -2726,11 +2735,7 @@
           1,
           0
         ],
-        "avoidTrackIds": [
-          "netease:n1",
-          "netease:n2",
-          "netease:p1"
-        ],
+        "avoidTrackIds": [],
         "queue": [
           "netease:b",
           "netease:c",
@@ -2854,20 +2859,24 @@
         }
       ],
       "operations": [],
-      "session": {"queuedRecommendations": [{
-        "reason": "",
-        "track": {
-          "sourceId": "existing",
-          "coverUrl": "",
-          "audioUrl": "",
-          "artist": "A",
-          "album": "",
-          "source": "netease",
-          "id": "netease:existing",
-          "title": "Same Song",
-          "durationMs": 180000
-        }
-      }]},
+      "session": {
+        "queuedRecommendations": [
+          {
+            "reason": "",
+            "track": {
+              "sourceId": "existing",
+              "coverUrl": "",
+              "audioUrl": "",
+              "artist": "A",
+              "album": "",
+              "source": "netease",
+              "id": "netease:existing",
+              "title": "Same Song",
+              "durationMs": 180000
+            }
+          }
+        ]
+      },
       "expected": {
         "boundary": "BALANCED",
         "seeds": [
@@ -2884,11 +2893,6 @@
           },
           {
             "score": 5,
-            "stableKey": "samesong::a",
-            "id": "kuwo:different"
-          },
-          {
-            "score": 5,
             "stableKey": "songc::b",
             "id": "netease:c"
           }
@@ -2898,7 +2902,9 @@
           2,
           1
         ],
-        "avoidTrackIds": ["netease:existing"],
+        "avoidTrackIds": [
+          "netease:existing"
+        ],
         "queue": [
           "netease:c",
           "netease:b"
@@ -2981,7 +2987,9 @@
             "title": "Song su",
             "durationMs": 180000
           },
-          "matchedSeedIds": ["netease:s1"]
+          "matchedSeedIds": [
+            "netease:s1"
+          ]
         },
         {
           "bucket": "safe",
@@ -3184,7 +3192,9 @@
             "title": "Song a",
             "durationMs": 180000
           },
-          "matchedSeedIds": ["netease:s1"]
+          "matchedSeedIds": [
+            "netease:s1"
+          ]
         },
         {
           "bucket": "safe",
@@ -3202,7 +3212,9 @@
             "title": "Song b",
             "durationMs": 180000
           },
-          "matchedSeedIds": ["netease:s1"]
+          "matchedSeedIds": [
+            "netease:s1"
+          ]
         },
         {
           "bucket": "safe",
@@ -3220,7 +3232,9 @@
             "title": "Song c",
             "durationMs": 180000
           },
-          "matchedSeedIds": ["netease:s2"]
+          "matchedSeedIds": [
+            "netease:s2"
+          ]
         },
         {
           "bucket": "safe",
@@ -3238,7 +3252,9 @@
             "title": "Song d",
             "durationMs": 180000
           },
-          "matchedSeedIds": ["netease:s3"]
+          "matchedSeedIds": [
+            "netease:s3"
+          ]
         }
       ],
       "operations": [],
@@ -3281,9 +3297,9 @@
         "avoidTrackIds": [],
         "queue": [
           "netease:a",
+          "netease:b",
           "netease:c",
-          "netease:d",
-          "netease:b"
+          "netease:d"
         ]
       },
       "name": "balance-multiple-seeds"
@@ -3512,23 +3528,31 @@
       ],
       "operations": [],
       "session": {
-        "playedTrackIds": ["netease:1"],
-        "unavailableTrackIds": ["netease:3"],
-        "skippedTrackIds": ["netease:2"],
-        "queuedRecommendations": [{
-          "reason": "",
-          "track": {
-            "sourceId": "0",
-            "coverUrl": "",
-            "audioUrl": "",
-            "artist": "Artist 0",
-            "album": "",
-            "source": "netease",
-            "id": "netease:0",
-            "title": "Song 0",
-            "durationMs": 180000
+        "playedTrackIds": [
+          "netease:1"
+        ],
+        "unavailableTrackIds": [
+          "netease:3"
+        ],
+        "skippedTrackIds": [
+          "netease:2"
+        ],
+        "queuedRecommendations": [
+          {
+            "reason": "",
+            "track": {
+              "sourceId": "0",
+              "coverUrl": "",
+              "audioUrl": "",
+              "artist": "Artist 0",
+              "album": "",
+              "source": "netease",
+              "id": "netease:0",
+              "title": "Song 0",
+              "durationMs": 180000
+            }
           }
-        }]
+        ]
       },
       "expected": {
         "boundary": "BALANCED",
@@ -3539,6 +3563,11 @@
         ],
         "negativeTrackIds": [],
         "ranked": [
+          {
+            "score": 5,
+            "stableKey": "song1::artist 1",
+            "id": "netease:1"
+          },
           {
             "score": 5,
             "stableKey": "song2::artist 2",
@@ -3577,16 +3606,15 @@
         ],
         "avoidTrackIds": [
           "netease:0",
-          "netease:1",
           "netease:3"
         ],
         "queue": [
+          "netease:1",
           "netease:2",
           "netease:4",
           "netease:5",
           "netease:6",
-          "netease:7",
-          "netease:8"
+          "netease:7"
         ]
       },
       "name": "avoid-queued-played-skipped-unavailable"
@@ -3820,22 +3848,24 @@
           "matchedSeedIds": []
         }
       ],
-      "operations": [{
-        "inRadio": true,
-        "action": "exposure",
-        "track": {
-          "sourceId": "old",
-          "coverUrl": "",
-          "audioUrl": "",
-          "artist": "A.B",
-          "album": "",
-          "source": "netease",
-          "id": "netease:old",
-          "title": "Hello!",
-          "durationMs": 180000
-        },
-        "timestampMs": 2000000000000
-      }],
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "exposure",
+          "track": {
+            "sourceId": "old",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A.B",
+            "album": "",
+            "source": "netease",
+            "id": "netease:old",
+            "title": "Hello!",
+            "durationMs": 180000
+          },
+          "timestampMs": 2000000000000
+        }
+      ],
       "session": {},
       "expected": {
         "boundary": "BALANCED",
@@ -3845,18 +3875,28 @@
           "netease:s3"
         ],
         "negativeTrackIds": [],
-        "ranked": [{
-          "score": 5,
-          "stableKey": "other::b",
-          "id": "netease:y"
-        }],
+        "ranked": [
+          {
+            "score": 5,
+            "stableKey": "other::b",
+            "id": "netease:y"
+          },
+          {
+            "score": -11,
+            "stableKey": "hello::a.b",
+            "id": "kuwo:x"
+          }
+        ],
         "targets": [
           4,
           2,
           1
         ],
-        "avoidTrackIds": ["netease:old"],
-        "queue": ["netease:y"]
+        "avoidTrackIds": [],
+        "queue": [
+          "netease:y",
+          "kuwo:x"
+        ]
       },
       "name": "recent-exposure-cross-source"
     }
@@ -3900,12 +3940,14 @@
       ],
       "expected": {
         "recentTrackKeys": [],
-        "artists": [{
-          "negative": 0,
-          "plays": 1,
-          "positive": 2,
-          "key": "a"
-        }],
+        "artists": [
+          {
+            "negative": 0,
+            "plays": 1,
+            "positive": 2,
+            "key": "a"
+          }
+        ],
         "positiveArtistKeys": [],
         "negativeTrackIds": [],
         "negativeArtistKeys": [],
@@ -3913,7 +3955,9 @@
         "positiveTrackIds": [],
         "recentArtistKeys": [],
         "events": [],
-        "tracks": ["songs1::a|true"],
+        "tracks": [
+          "songs1::a|true"
+        ],
         "recentTrackIds": []
       },
       "name": "ordinary-does-not-affect-short-term"
@@ -3990,7 +4034,10 @@
         }
       ],
       "expected": {
-        "recentTrackKeys": [],
+        "recentTrackKeys": [
+          "songmild::artistmild",
+          "songedge::artistedge"
+        ],
         "artists": [
           {
             "negative": 2,
@@ -4005,11 +4052,15 @@
             "key": "artist edge"
           }
         ],
-        "positiveArtistKeys": ["artist edge"],
+        "positiveArtistKeys": [
+          "artist edge"
+        ],
         "negativeTrackIds": [],
         "negativeArtistKeys": [],
         "recentSeedIds": [],
-        "positiveTrackIds": ["netease:edge"],
+        "positiveTrackIds": [
+          "netease:edge"
+        ],
         "recentArtistKeys": [
           "artist mild",
           "artist edge"
@@ -4069,25 +4120,39 @@
         }
       ],
       "expected": {
-        "recentTrackKeys": [],
-        "artists": [{
-          "negative": 2,
-          "plays": 0,
-          "positive": 2,
-          "key": "a"
-        }],
-        "positiveArtistKeys": ["a"],
+        "recentTrackKeys": [
+          "songs1::a"
+        ],
+        "artists": [
+          {
+            "negative": 2,
+            "plays": 0,
+            "positive": 2,
+            "key": "a"
+          }
+        ],
+        "positiveArtistKeys": [
+          "a"
+        ],
         "negativeTrackIds": [],
         "negativeArtistKeys": [],
         "recentSeedIds": [],
-        "positiveTrackIds": ["netease:s1"],
-        "recentArtistKeys": ["a"],
+        "positiveTrackIds": [
+          "netease:s1"
+        ],
+        "recentArtistKeys": [
+          "a"
+        ],
         "events": [
           "netease:s1|STRONG_NEGATIVE",
           "netease:s1|STRONG_POSITIVE"
         ],
-        "tracks": ["songs1::a|true"],
-        "recentTrackIds": ["netease:s1"]
+        "tracks": [
+          "songs1::a|true"
+        ],
+        "recentTrackIds": [
+          "netease:s1"
+        ]
       },
       "name": "latest-positive-overrides-negative"
     },
@@ -4129,25 +4194,37 @@
         }
       ],
       "expected": {
-        "recentTrackKeys": [],
-        "artists": [{
-          "negative": 4,
-          "plays": 0,
-          "positive": 0,
-          "key": "a"
-        }],
+        "recentTrackKeys": [
+          "songs1::a"
+        ],
+        "artists": [
+          {
+            "negative": 4,
+            "plays": 0,
+            "positive": 0,
+            "key": "a"
+          }
+        ],
         "positiveArtistKeys": [],
-        "negativeTrackIds": ["netease:s1"],
+        "negativeTrackIds": [
+          "netease:s1"
+        ],
         "negativeArtistKeys": [],
         "recentSeedIds": [],
         "positiveTrackIds": [],
-        "recentArtistKeys": ["a"],
+        "recentArtistKeys": [
+          "a"
+        ],
         "events": [
           "netease:s1|STRONG_NEGATIVE",
           "netease:s1|STRONG_NEGATIVE"
         ],
-        "tracks": ["songs1::a|false"],
-        "recentTrackIds": ["netease:s1"]
+        "tracks": [
+          "songs1::a|false"
+        ],
+        "recentTrackIds": [
+          "netease:s1"
+        ]
       },
       "name": "one-song-cannot-condemn-artist"
     },
@@ -4194,22 +4271,38 @@
         }
       ],
       "expected": {
-        "recentTrackKeys": [],
-        "artists": [{
-          "negative": 0,
-          "plays": 0,
-          "positive": 2,
-          "key": "a"
-        }],
-        "positiveArtistKeys": ["a"],
+        "recentTrackKeys": [
+          "songs1::a"
+        ],
+        "artists": [
+          {
+            "negative": 0,
+            "plays": 0,
+            "positive": 2,
+            "key": "a"
+          }
+        ],
+        "positiveArtistKeys": [
+          "a"
+        ],
         "negativeTrackIds": [],
         "negativeArtistKeys": [],
         "recentSeedIds": [],
-        "positiveTrackIds": ["netease:s1"],
-        "recentArtistKeys": ["a"],
-        "events": ["netease:s1|STRONG_POSITIVE"],
-        "tracks": ["songs1::a|false"],
-        "recentTrackIds": ["netease:s1"]
+        "positiveTrackIds": [
+          "netease:s1"
+        ],
+        "recentArtistKeys": [
+          "a"
+        ],
+        "events": [
+          "netease:s1|STRONG_POSITIVE"
+        ],
+        "tracks": [
+          "songs1::a|false"
+        ],
+        "recentTrackIds": [
+          "netease:s1"
+        ]
       },
       "name": "undo-dislike-preserves-long-term-counts"
     },
@@ -4267,31 +4360,35 @@
       "name": "seed-rotation-bounded"
     },
     {
-      "operations": [{
-        "inRadio": true,
-        "action": "feedback",
-        "track": {
-          "sourceId": "s1",
-          "coverUrl": "",
-          "audioUrl": "",
-          "artist": "A",
-          "album": "",
-          "source": "netease",
-          "id": "netease:s1",
-          "title": "Song s1",
-          "durationMs": 180000
-        },
-        "type": "STRONG_NEGATIVE",
-        "timestampMs": 2000000001000
-      }],
+      "operations": [
+        {
+          "inRadio": true,
+          "action": "feedback",
+          "track": {
+            "sourceId": "s1",
+            "coverUrl": "",
+            "audioUrl": "",
+            "artist": "A",
+            "album": "",
+            "source": "netease",
+            "id": "netease:s1",
+            "title": "Song s1",
+            "durationMs": 180000
+          },
+          "type": "STRONG_NEGATIVE",
+          "timestampMs": 2000000001000
+        }
+      ],
       "expected": {
         "recentTrackKeys": [],
-        "artists": [{
-          "negative": 2,
-          "plays": 0,
-          "positive": 0,
-          "key": "a"
-        }],
+        "artists": [
+          {
+            "negative": 2,
+            "plays": 0,
+            "positive": 0,
+            "key": "a"
+          }
+        ],
         "positiveArtistKeys": [],
         "negativeTrackIds": [],
         "negativeArtistKeys": [],
@@ -4299,7 +4396,9 @@
         "positiveTrackIds": [],
         "recentArtistKeys": [],
         "events": [],
-        "tracks": ["songs1::a|false"],
+        "tracks": [
+          "songs1::a|false"
+        ],
         "recentTrackIds": []
       },
       "name": "future-events-rejected"

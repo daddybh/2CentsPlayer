@@ -8,6 +8,7 @@ data class RadioResolvedCandidate(
     val score: Int = 0,
     val stableKey: String = "",
     val sourceRank: Int = Int.MAX_VALUE,
+    val intentScore: Int = 0,
 )
 
 class RadioQueueComposer {
@@ -39,55 +40,19 @@ class RadioQueueComposer {
             )
             .toMutableList()
         val selected = mutableListOf<RadioResolvedCandidate>()
-        val selectedCountBySeed = mutableMapOf<String, Int>()
-
         while (remaining.isNotEmpty() && selected.size < maximumCount) {
-            val bestRemainingScore = remaining.maxOf(RadioResolvedCandidate::score)
-            val minimumCoverageScore = bestRemainingScore - MAX_SEED_COVERAGE_SCORE_GAP
-            val minimumSeedCount = remaining.asSequence()
-                .flatMap { it.matchedSeedIds.asSequence() }
-                .map { seedId -> selectedCountBySeed[seedId] ?: 0 }
-                .minOrNull()
-            val shouldBalanceSeeds = minimumSeedCount != null && remaining.any { candidate ->
-                candidate.score >= minimumCoverageScore &&
-                    candidate.matchedSeedIds.any { seedId ->
-                        (selectedCountBySeed[seedId] ?: 0) == minimumSeedCount
-                    }
-            }
-            fun coversNeededSeed(candidate: RadioResolvedCandidate): Boolean {
-                return !shouldBalanceSeeds ||
-                    candidate.score >= minimumCoverageScore &&
-                    candidate.matchedSeedIds.any { seedId ->
-                        (selectedCountBySeed[seedId] ?: 0) == minimumSeedCount
-                    }
-            }
-
-            val strictIndex = remaining.indexOfFirst { candidate ->
+            fun adjusted(candidate: RadioResolvedCandidate): Int {
                 val artist = artistKey(candidate.recommendation.track.artist)
-                val artistAllowed = artist.isBlank() || artist !in recentArtists.takeLast(2)
-                val surpriseAllowed = selected.size >= 3 || candidate.bucket != RadioCandidateBucket.SURPRISE
-                artistAllowed && surpriseAllowed && coversNeededSeed(candidate)
+                val repetitions = recentArtists.takeLast(4).count { it == artist && artist.isNotBlank() }
+                val diversityPenalty = repetitions * (24 - candidate.intentScore.coerceIn(0, 18))
+                val transitionPenalty = if (selected.size < 3 && candidate.bucket == RadioCandidateBucket.SURPRISE) 12 else 0
+                val covered = candidate.matchedSeedIds.count { seed -> selected.any { seed in it.matchedSeedIds } }
+                return candidate.score - diversityPenalty - transitionPenalty - covered * 8
             }
-            val relaxedSurpriseIndex = if (strictIndex < 0 && selected.size < 3) {
-                remaining.indexOfFirst { candidate ->
-                    candidate.bucket != RadioCandidateBucket.SURPRISE && coversNeededSeed(candidate)
-                }
-            } else {
-                -1
-            }
-            val selectedIndex = when {
-                strictIndex >= 0 -> strictIndex
-                relaxedSurpriseIndex >= 0 -> relaxedSurpriseIndex
-                else -> 0
-            }
-            val candidate = remaining.removeAt(selectedIndex)
+            val candidate = remaining.maxBy { adjusted(it) }
+            remaining.remove(candidate)
             selected += candidate
-            candidate.matchedSeedIds.forEach { seedId ->
-                selectedCountBySeed[seedId] = (selectedCountBySeed[seedId] ?: 0) + 1
-            }
-            artistKey(candidate.recommendation.track.artist)
-                .takeIf(String::isNotBlank)
-                ?.let(recentArtists::add)
+            artistKey(candidate.recommendation.track.artist).takeIf { it.isNotBlank() }?.let(recentArtists::add)
         }
 
         return selected

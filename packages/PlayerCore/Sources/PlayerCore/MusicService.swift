@@ -214,17 +214,24 @@ public struct MusicService: MusicServing, Sendable {
         catch is CancellationError { throw CancellationError() }
         catch { try Task.checkCancellation() }
         let alternate: TrackSource = track.source == .netease ? .kuwo : .netease
-        let candidates = try await searchSource(alternate, keyword: "\(track.title) \(track.artist)", offset: 0)
-        // Require both title and artist to match. Never substitute an unrelated recording.
-        for candidate in candidates.filter({ Self.matches($0, expected: track) }).prefix(2) {
-            do {
-                let resolved = try await resolveSource(candidate)
-                var copy = track
-                copy.audioUrl = resolved.audioUrl
-                if copy.coverUrl.isEmpty { copy.coverUrl = resolved.coverUrl }
-                if resolved.durationMs > 0 { copy.durationMs = resolved.durationMs }
-                return copy
-            } catch { try Task.checkCancellation() }
+        // Try the full credit first, then title-only. Multi-artist credits often
+        // differ between catalogues; still require title AND artist compatibility.
+        let queries = ["\(track.title) \(track.artist)".trimmed, track.title.trimmed].filter { !$0.isEmpty }.orderedUnique
+        var attempted = Set<String>()
+        for query in queries {
+            let candidates: [Track]
+            do { candidates = try await searchSource(alternate, keyword: query, offset: 0) }
+            catch { try rethrowRadioCancellation(error); continue }
+            for candidate in candidates.filter({ Self.matches($0, expected: track) }).prefix(2) where attempted.insert(candidate.id).inserted {
+                do {
+                    let resolved = try await resolveSource(candidate)
+                    var copy = track
+                    copy.audioUrl = resolved.audioUrl
+                    if copy.coverUrl.isEmpty { copy.coverUrl = resolved.coverUrl }
+                    if resolved.durationMs > 0 { copy.durationMs = resolved.durationMs }
+                    return copy
+                } catch { try rethrowRadioCancellation(error) }
+            }
         }
         throw PlayerError.message("“\(track.title)”暂无可播放的完整音源，请尝试其他歌曲")
     }
