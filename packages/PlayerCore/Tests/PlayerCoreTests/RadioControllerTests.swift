@@ -167,4 +167,40 @@ final class TestRadioClock: @unchecked Sendable {
         XCTAssertTrue(radio.session!.favoritedTrackIds.contains("netease:a"))
         XCTAssertFalse(radio.session!.queuedRecommendations.contains { $0.track.sourceId == "old-result" })
     }
+
+    func testSecondWaveAutoRefillTriggersWhenRemainingReturnsToSameCount() async throws {
+        let clock = TestRadioClock(), engine = ControlledRadioEngine()
+        let radio = RadioController(engine: engine, clock: { clock.now() })
+        let start = Task { try await radio.start(favorites: [favorite], settings: RecommendationSettings(), apiKey: "") }
+        try await engine.waitForCall(1); await engine.complete(["a", "b", "c", "d"]); _ = try await start.value
+        radio.expose(radioTrack("a"))
+
+        // Wave 1: remaining is 3 (b, c, d).
+        XCTAssertTrue(radio.canAutoRefill(currentId: "netease:a"))
+        let wave1 = Task { try await radio.refill(favorites: [favorite], settings: RecommendationSettings(), apiKey: "", currentId: "netease:a") }
+        try await engine.waitForCall(2)
+        XCTAssertFalse(radio.canAutoRefill(currentId: "netease:a"))
+        await engine.complete(["e", "f", "g", "h"])
+        let appended1 = try await wave1.value
+        XCTAssertEqual(appended1.count, 4)
+        XCTAssertFalse(radio.canAutoRefill(currentId: "netease:a"))
+
+        // Advance until remaining drops back to 3 (f, g, h).
+        for id in ["b", "c", "d", "e"] { radio.expose(radioTrack(id)) }
+        XCTAssertTrue(radio.canAutoRefill(currentId: "netease:e"))
+        let wave2 = Task { try await radio.refill(favorites: [favorite], settings: RecommendationSettings(), apiKey: "", currentId: "netease:e") }
+        try await engine.waitForCall(3); await engine.complete(["i", "j"])
+        let appended2 = try await wave2.value
+        XCTAssertEqual(appended2.map { $0.track.sourceId }, ["i", "j"])
+
+        // Empty yield enters 15s cooldown and blocks canAutoRefill until cooldown expires.
+        for id in ["f", "g", "h"] { radio.expose(radioTrack(id)) }
+        XCTAssertTrue(radio.canAutoRefill(currentId: "netease:h"))
+        let emptyWave = Task { try await radio.refill(favorites: [favorite], settings: RecommendationSettings(), apiKey: "", currentId: "netease:h") }
+        try await engine.waitForCall(4); await engine.complete([])
+        _ = try await emptyWave.value
+        XCTAssertFalse(radio.canAutoRefill(currentId: "netease:h"))
+        clock.advance(15_000)
+        XCTAssertTrue(radio.canAutoRefill(currentId: "netease:h"))
+    }
 }

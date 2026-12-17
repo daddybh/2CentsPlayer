@@ -7,15 +7,17 @@ actor FeatureMusic: MusicServing {
     private(set) var concurrent = 0
     private(set) var peak = 0
     var failures = Set<String>()
+    var delays: [String: Duration] = [:]
     var lyricFailure = false
     func fail(_ ids: Set<String>) { failures = ids }
+    func setDelays(_ values: [String: Duration]) { delays = values }
     func setLyricFailure(_ value: Bool) { lyricFailure = value }
     func resolve(_ track: Track) async throws -> Track {
         resolveCounts[track.id, default: 0] += 1
         let count = resolveCounts[track.id]!
         concurrent += 1; peak = max(peak, concurrent)
         defer { concurrent -= 1 }
-        try await Task.sleep(for: .milliseconds(track.sourceId == "a" ? 30 : 5))
+        try await Task.sleep(for: delays[track.sourceId] ?? .milliseconds(track.sourceId == "a" ? 30 : 5))
         if failures.contains(track.id) { throw PlayerError.message("unavailable") }
         var resolved = track
         resolved.audioUrl = "https://media.example/\(track.sourceId)-\(count).mp3"
@@ -128,5 +130,40 @@ final class PlaybackAndLyricsTests: XCTestCase {
         queue.removeUpcoming(ids: Set(tracks.prefix(3).map(\.id)))
         XCTAssertEqual(queue.index, 1); XCTAssertEqual(queue.current?.id, tracks[1].id)
         XCTAssertEqual(queue.tracks.map(\.id), [tracks[0].id, tracks[1].id, tracks[3].id])
+    }
+    func testFirstPlayableReturnsHeadImmediatelyWithoutWaitingForSlowTrailingTracks() async throws {
+        let music = FeatureMusic()
+        await music.setDelays(["a": .milliseconds(10), "b": .seconds(5), "c": .seconds(5)])
+        let pipeline = PlaybackPreparation(music: music)
+        let start = ContinuousClock.now
+        let results = try await pipeline.firstPlayable([radioTrack("a"), radioTrack("b"), radioTrack("c")])
+        let elapsed = ContinuousClock.now - start
+        XCTAssertEqual(results.map(\.original.sourceId), ["a"])
+        XCTAssertEqual(results.first?.prepared?.track.sourceId, "a")
+        XCTAssertLessThan(elapsed, .milliseconds(500))
+    }
+    func testFirstPlayableFallsForwardWhenHeadFailsWithoutWaitingForSlowThirdTrack() async throws {
+        let music = FeatureMusic()
+        await music.fail(["netease:a"])
+        await music.setDelays(["a": .milliseconds(25), "b": .milliseconds(10), "c": .seconds(5)])
+        let pipeline = PlaybackPreparation(music: music)
+        let start = ContinuousClock.now
+        let results = try await pipeline.firstPlayable([radioTrack("a"), radioTrack("b"), radioTrack("c")])
+        let elapsed = ContinuousClock.now - start
+        XCTAssertEqual(results.map(\.original.sourceId), ["a", "b"])
+        XCTAssertNil(results[0].prepared)
+        XCTAssertEqual(results[1].prepared?.track.sourceId, "b")
+        XCTAssertLessThan(elapsed, .milliseconds(500))
+    }
+    func testFirstPlayablePreservesHeadPriorityWhenBackupResolvesEarlier() async throws {
+        let music = FeatureMusic()
+        await music.setDelays(["a": .milliseconds(40), "b": .milliseconds(5), "c": .seconds(5)])
+        let pipeline = PlaybackPreparation(music: music)
+        let start = ContinuousClock.now
+        let results = try await pipeline.firstPlayable([radioTrack("a"), radioTrack("b"), radioTrack("c")])
+        let elapsed = ContinuousClock.now - start
+        XCTAssertEqual(results.map(\.original.sourceId), ["a"])
+        XCTAssertEqual(results.first?.prepared?.track.sourceId, "a")
+        XCTAssertLessThan(elapsed, .milliseconds(500))
     }
 }

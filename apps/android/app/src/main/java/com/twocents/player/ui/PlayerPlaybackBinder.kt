@@ -120,12 +120,25 @@ fun BindPlayer(
                     if (index >= 0) {
                         val current = player.currentMediaItemIndex
                         val upcoming = queue.drop(index + 1).map { it.toMediaItem() }
-                        val existingUpcoming = (current + 1 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-                        if (existingUpcoming != upcoming.map { it.mediaId }) {
+                        val existingUpcoming = (current + 1 until player.mediaItemCount).map {
+                            val item = player.getMediaItemAt(it)
+                            item.mediaId to item.localConfiguration?.uri?.toString()
+                        }
+                        val desiredUpcoming = upcoming.map { item ->
+                            item.mediaId to item.localConfiguration?.uri?.toString()
+                        }
+                        if (existingUpcoming != desiredUpcoming) {
                             player.replaceMediaItems(current + 1, player.mediaItemCount, upcoming)
                         }
                         val previous = queue.take(index).map { it.toMediaItem() }
-                        if ((0 until current).map { player.getMediaItemAt(it).mediaId } != previous.map { it.mediaId }) {
+                        val existingPrevious = (0 until current).map {
+                            val item = player.getMediaItemAt(it)
+                            item.mediaId to item.localConfiguration?.uri?.toString()
+                        }
+                        val desiredPrevious = previous.map { item ->
+                            item.mediaId to item.localConfiguration?.uri?.toString()
+                        }
+                        if (existingPrevious != desiredPrevious) {
                             player.replaceMediaItems(0, current, previous)
                         }
                     }
@@ -136,6 +149,16 @@ fun BindPlayer(
             is PlayerCommand.SetPlayWhenReady -> {
                 player.playWhenReady = command.playWhenReady
                 if (command.playWhenReady) {
+                    when (player.playbackState) {
+                        Player.STATE_IDLE -> player.prepare()
+                        Player.STATE_ENDED -> {
+                            if (player.hasNextMediaItem()) {
+                                player.seekToNextMediaItem()
+                            } else {
+                                player.seekTo(0L)
+                            }
+                        }
+                    }
                     player.play()
                 } else {
                     player.pause()
@@ -190,6 +213,7 @@ private fun syncPlayerState(
         isPlaying = player.isPlaying,
         playWhenReady = player.playWhenReady,
         isPreparing = player.playbackState == Player.STATE_BUFFERING,
+        playbackEnded = player.playbackState == Player.STATE_ENDED,
     )
     viewModel.onAudioQualityChanged(player.currentMediaItem?.mediaId, selectedAudioQuality(player.currentTracks))
 }

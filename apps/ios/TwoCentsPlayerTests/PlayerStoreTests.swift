@@ -136,6 +136,108 @@ final class PlayerStoreTests: XCTestCase {
         XCTAssertTrue(store.radio.session?.discardedTrackIds.contains("netease:b1-1") == true)
         XCTAssertTrue(store.radio.session?.discardedTrackIds.contains("netease:b1-2") == true)
     }
+
+    func testEndOfQueueDuringEmptyAutoRefillForcesRetryAndAdvances() async throws {
+        let storage = storage()
+        defer { try? FileManager.default.removeItem(at: storage.url.deletingLastPathComponent()) }
+        let music = PreviewMusicService()
+        let recommender = ControlledRecommender()
+        let engine = AVPlayer()
+        let store = PlayerStore(music: music, storage: storage, player: engine, systemIntegration: false, recommender: recommender,
+                                refillRetryDelay: .milliseconds(50))
+        defer { store.pause(); store.stopRadio() }
+        store.toggleFavorite(Track(sourceId: "fav", title: "Fav", artist: "Artist", durationMs: 180_000))
+        store.startRadio()
+        try await recommender.waitForCall(1)
+        await recommender.finish(1, ids: ["a"])
+        for _ in 0..<200 where engine.currentItem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try await recommender.waitForCall(2)
+        NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: try XCTUnwrap(engine.currentItem))
+        try await Task.sleep(for: .milliseconds(50))
+        await recommender.finish(2, ids: [])
+        try await recommender.waitForCall(3)
+        await recommender.fail(3)
+        try await recommender.waitForCall(4)
+        await recommender.finish(4, ids: ["b", "c"])
+        for _ in 0..<200 where store.current?.sourceId != "b" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(store.radioActive)
+        XCTAssertEqual(store.current?.sourceId, "b")
+        XCTAssertTrue(store.wantsPlayback)
+    }
+
+    func testMidSongStallRecoversAutomatically() async throws {
+        let storage = storage()
+        defer { try? FileManager.default.removeItem(at: storage.url.deletingLastPathComponent()) }
+        let music = ControlledMusic()
+        let engine = AVPlayer()
+        let store = PlayerStore(music: music, storage: storage, player: engine, systemIntegration: false,
+                                stallTimeout: .milliseconds(120), recoveryDelay: .milliseconds(30))
+        defer { store.pause() }
+        let track = Track(sourceId: "stalled", title: "Stalled", artist: "Artist", durationMs: 180_000)
+        store.play([track], startingAt: track)
+        try await music.waitForRequest("stalled")
+        try await music.complete("stalled")
+        for _ in 0..<200 where engine.currentItem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        engine.pause()
+        NotificationCenter.default.post(name: .AVPlayerItemPlaybackStalled, object: try XCTUnwrap(engine.currentItem))
+        for _ in 0..<200 {
+            let pending = await music.hasPending("stalled")
+            if engine.timeControlStatus == .playing || pending { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        if await music.hasPending("stalled") {
+            try await music.complete("stalled")
+            for _ in 0..<200 where engine.currentItem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertTrue(store.wantsPlayback)
+    }
+
+    func testForegroundStartDoesNotWaitForSlowBackupTracks() async throws {
+        let storage = storage()
+        defer { try? FileManager.default.removeItem(at: storage.url.deletingLastPathComponent()) }
+        let music = ControlledMusic()
+        let recommender = StubRecommender()
+        let engine = AVPlayer()
+        let store = PlayerStore(music: music, storage: storage, player: engine, systemIntegration: false, recommender: recommender)
+        defer { store.pause(); store.stopRadio() }
+        store.toggleFavorite(Track(sourceId: "fav", title: "Fav", artist: "Artist", durationMs: 180_000))
+        store.startRadio()
+        try await music.waitForRequest("b1-0")
+        try await music.complete("b1-0")
+        // Intentionally never complete b1-1 or b1-2; foreground playback must start b1-0 immediately.
+        for _ in 0..<200 where engine.currentItem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(store.current?.sourceId, "b1-0")
+        XCTAssertEqual((engine.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent, "twocents-test-b1-0.wav")
+    }
+}
+
+private actor ControlledRecommender: RadioRecommending {
+    private var calls = 0
+    private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var responses: [Int: CheckedContinuation<Result<[String], Error>, Never>] = [:]
+    func replenish(settings: RecommendationSettings, apiKey: String, favorites: [Track], history: RadioHistorySnapshot,
+                   session: RadioSession, minimum: Int, fastStart: Bool) async throws -> RadioReplenishment {
+        calls += 1
+        let index = calls
+        waiters.removeValue(forKey: index)?.resume()
+        let result: Result<[String], Error> = await withCheckedContinuation { responses[index] = $0 }
+        let ids = try result.get()
+        let recs = ids.map { RadioRecommendation(track: Track(sourceId: $0, title: $0, artist: "Artist \($0)", durationMs: 180_000), reason: "测试") }
+        var updated = session; updated.queuedRecommendations += recs
+        return RadioReplenishment(appended: recs, suggestionCount: recs.count, updatedSession: updated, exposedSeedIds: favorites.map(\.id), attempts: 1, aiRequests: 0)
+    }
+    func waitForCall(_ index: Int) async throws {
+        if calls >= index { return }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            if calls >= index { c.resume() } else { waiters[index] = c }
+        }
+    }
+    func finish(_ index: Int, ids: [String]) {
+        responses.removeValue(forKey: index)?.resume(returning: .success(ids))
+    }
+    func fail(_ index: Int) {
+        responses.removeValue(forKey: index)?.resume(returning: .failure(PlayerError.message("transient")))
+    }
 }
 
 private actor StubRecommender: RadioRecommending {
@@ -160,6 +262,7 @@ private actor StubRecommender: RadioRecommending {
 private actor ControlledMusic: MusicServing {
     private var pending: [String: CheckedContinuation<Track, Error>] = [:]
     private var searches: [String: CheckedContinuation<SearchPage, Error>] = [:]
+    func hasPending(_ id: String) -> Bool { pending[id] != nil }
     func waitForRequest(_ id: String) async throws {
         for _ in 0..<500 {
             if pending[id] != nil { return }

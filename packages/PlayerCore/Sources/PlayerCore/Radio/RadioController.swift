@@ -263,6 +263,12 @@ public final class RadioController {
         }
     }
 
+    public func canAutoRefill(currentId: String?) -> Bool {
+        guard active, !loading, let session else { return false }
+        let remaining = session.remaining(currentId: currentId)
+        return remaining <= 3 && clock() >= session.nextAutoRetryAtMs && session.lastAutoAppendRemainingCount != remaining
+    }
+
     public func refill(favorites: [Track], settings: RecommendationSettings, apiKey: String,
                        currentId: String?, force: Bool = false, waitingForTrack: Bool = false) async throws -> [RadioRecommendation] {
         guard active, var start = session, !loading, !favorites.isEmpty else { return [] }
@@ -298,7 +304,7 @@ public final class RadioController {
             active.statusLabel = result.updatedSession.statusLabel
             active.intentLabel = result.updatedSession.intentLabel
             active.isLoadingMore = false
-            active.lastAutoAppendRemainingCount = appended.isEmpty ? -1 : start.lastAutoAppendRemainingCount
+            active.lastAutoAppendRemainingCount = -1
             active.nextAutoRetryAtMs = appended.isEmpty ? clock() + 15_000 : 0
             active.consecutiveLowYieldCount = result.updatedSession.consecutiveLowYieldCount
             active.usedSeedIds = (active.usedSeedIds + result.updatedSession.usedSeedIds).orderedUnique

@@ -76,6 +76,49 @@ public actor PlaybackPreparation {
             return results.sorted { $0.0 < $1.0 }.map(\.1)
         }
     }
+    /// Resolves up to 3 tracks concurrently and returns as soon as the earliest track `i` succeeds
+    /// and all tracks `0..<i` have failed, without waiting for slower trailing backup tracks.
+    public func firstPlayable(_ tracks: [Track], forceFirst: Bool = false) async throws -> [PlaybackCandidate] {
+        try Task.checkCancellation()
+        let slice = Array(tracks.prefix(3))
+        guard !slice.isEmpty else { return [] }
+        let stream = AsyncThrowingStream<(Int, PlaybackCandidate), Error> { continuation in
+            let waiters = slice.enumerated().map { index, track in
+                Task {
+                    do {
+                        let prepared = try await self.prepare(track, force: forceFirst && index == 0)
+                        continuation.yield((index, PlaybackCandidate(original: track, prepared: prepared, errorMessage: nil)))
+                    } catch {
+                        if error is CancellationError {
+                            continuation.finish(throwing: error)
+                        } else {
+                            continuation.yield((index, PlaybackCandidate(original: track, prepared: nil, errorMessage: error.localizedDescription)))
+                        }
+                    }
+                }
+            }
+            continuation.onTermination = { _ in
+                waiters.forEach { $0.cancel() }
+            }
+        }
+        var settled: [Int: PlaybackCandidate] = [:]
+        var nextRequired = 0
+        for try await (index, candidate) in stream {
+            try Task.checkCancellation()
+            settled[index] = candidate
+            while let current = settled[nextRequired] {
+                if current.prepared != nil {
+                    return (0...nextRequired).compactMap { settled[$0] }
+                }
+                nextRequired += 1
+                if nextRequired == slice.count {
+                    return (0..<slice.count).compactMap { settled[$0] }
+                }
+            }
+        }
+        try Task.checkCancellation()
+        return (0..<slice.count).compactMap { settled[$0] }
+    }
     public func invalidate(_ id: String) {
         leases.removeValue(forKey: id); order.removeAll { $0 == id }
         flights.removeValue(forKey: id)?.task.cancel()

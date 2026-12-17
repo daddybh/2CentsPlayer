@@ -63,6 +63,8 @@ class PlayerViewModel(
         const val RADIO_START_MIN_APPEND = 1
         const val RADIO_START_RAW_CANDIDATE_LIMIT = 4
         const val RADIO_AUTO_RETRY_DELAY_MS = 15_000L
+        const val RADIO_DRAINED_RETRY_DELAY_MS = 2_000L
+        const val PLAYBACK_ERROR_RETRY_DELAY_MS = 800L
         const val RADIO_PLAYABLE_PROBE_COUNT = 3
         const val SEARCH_PAGE_SIZE = 20
         const val MAX_PLAYBACK_RECOVERY_ATTEMPTS = 1
@@ -160,6 +162,9 @@ class PlayerViewModel(
     private var latestChartTracksRequestId = 0L
     private var queuePrefetchJob: Job? = null
     private var playbackResolveJob: Job? = null
+    private var playbackErrorRetryJob: Job? = null
+    private var radioRefillRetryJob: Job? = null
+    private val playerCommandQueue = ArrayDeque<PlayerCommand>()
     private var awaitingPlayerTrackId: String? = null
     private var isResolvingTrack = false
     private var latestPlaybackRequestId = 0L
@@ -178,6 +183,9 @@ class PlayerViewModel(
     private var latestCompletedRadioTrackId: String? = null
     private var suppressedRadioCompletionTrackId: String? = null
     private var pendingRadioReplan = false
+    private var pendingAdvanceAfterRefill = false
+    private var lastPlayerEnded = false
+    private var hasRetriedDrainedRefill = false
     private var playbackRecoveryTrackId: String? = null
     private var playbackRecoveryAttemptCount = 0
     private var lastDiagnosedPlaybackTrackId: String? = null
@@ -258,6 +266,15 @@ class PlayerViewModel(
         }
 
         val shouldPlay = !playbackState.playWhenReady
+        if (!shouldPlay) {
+            pendingAdvanceAfterRefill = false
+            hasRetriedDrainedRefill = false
+            radioRefillRetryJob?.cancel()
+            playbackErrorRetryJob?.cancel()
+            if (radioSession?.isLoadingMore != true && aiRecommendationState.isLoadingMore) {
+                aiRecommendationState = aiRecommendationState.copy(isLoadingMore = false)
+            }
+        }
         playbackState = playbackState.copy(
             isPlaying = shouldPlay,
             playWhenReady = shouldPlay,
@@ -727,6 +744,10 @@ class PlayerViewModel(
      */
     private fun replanRadioQueue(retained: List<Track>, statusLabel: String, publish: Boolean) {
         val session = radioSession ?: return
+        queuePrefetchJob?.cancel()
+        radioRefillRetryJob?.cancel()
+        pendingAdvanceAfterRefill = false
+        hasRetriedDrainedRefill = false
         val retainedIds = retained.mapTo(hashSetOf()) { it.id }
         val droppedIds = session.queuedRecommendations.map { it.track.id }.filter { it !in retainedIds }
         val dropped = droppedIds.size
@@ -1170,8 +1191,9 @@ class PlayerViewModel(
     }
 
     fun onPlayerCommandHandled(commandId: Long) {
-        if (pendingPlayerCommand?.id == commandId) {
-            pendingPlayerCommand = null
+        if (playerCommandQueue.firstOrNull()?.id == commandId) {
+            playerCommandQueue.removeFirst()
+            syncPendingPlayerCommand()
         }
     }
 
@@ -1261,9 +1283,10 @@ class PlayerViewModel(
         isPlaying: Boolean,
         playWhenReady: Boolean = isPlaying,
         isPreparing: Boolean = false,
+        playbackEnded: Boolean = false,
     ) {
         val reportedId = queue.getOrNull(currentIndex)?.id
-        if (isResolvingTrack) return
+        if (isResolvingTrack || playbackErrorRetryJob?.isActive == true) return
         if (awaitingPlayerTrackId != null) {
             if (reportedId != awaitingPlayerTrackId) return
             awaitingPlayerTrackId = null
@@ -1282,6 +1305,7 @@ class PlayerViewModel(
                 )
             if (isRadioQueueBeingPrepared) return
 
+            lastPlayerEnded = playbackEnded
             if (previousTrack != null) {
                 recordAiCompletionIfEligible(
                     track = previousTrack,
@@ -1307,6 +1331,7 @@ class PlayerViewModel(
             return
         }
 
+        lastPlayerEnded = playbackEnded
         val normalizedQueue = queue.map(::normalizeTrack)
         val safeIndex = currentIndex.coerceIn(0, normalizedQueue.lastIndex)
         val currentTrack = normalizedQueue[safeIndex]
@@ -1360,12 +1385,24 @@ class PlayerViewModel(
             loadLyricsForTrack(updatedTrack)
         }
 
-        maybeAutoQueueMoreAiRecommendations()
+        if (
+            activePlaybackSource == PlaybackSource.AI &&
+            playbackEnded &&
+            safeIndex == updatedQueue.lastIndex &&
+            playWhenReady &&
+            radioSession != null
+        ) {
+            pendingAdvanceAfterRefill = true
+            queueMoreAiRecommendations(force = true, advanceToFirstNewTrack = true)
+        } else {
+            maybeAutoQueueMoreAiRecommendations()
+        }
         maybeEndAiPlaybackIfQueueDrained(
             currentTrack = updatedTrack,
             currentIndex = safeIndex,
             queue = updatedQueue,
             isPlaying = isPlaying,
+            playbackEnded = playbackEnded,
         )
     }
 
@@ -1373,6 +1410,7 @@ class PlayerViewModel(
         val failedTrack = playbackState.currentTrack ?: return
         if (reportedTrackId != null && reportedTrackId != failedTrack.id) return
         if (isResolvingTrack) return
+        playbackErrorRetryJob?.cancel()
         val currentIndex = playbackState.currentIndex
         val resumePosition = playbackState.currentPositionMs
         val shouldResume = playbackState.playWhenReady || playbackState.isPlaying
@@ -1406,13 +1444,26 @@ class PlayerViewModel(
 
         if (playbackRecoveryAttemptCount <= MAX_PLAYBACK_RECOVERY_ATTEMPTS) {
             radioDiagnosticLogger.debug("Playback recovery: re-resolving ${failedTrack.id}")
-            prepareTrackForPlayback(
-                queue = clearedPlaylist,
-                index = currentIndex,
+            val retryRequestId = latestPlaybackRequestId
+            val retrySource = activePlaybackSource
+            playbackState = playbackState.copy(
                 playWhenReady = true,
-                startPositionMs = resumePosition,
-                source = activePlaybackSource,
+                isPreparing = true,
+                statusMessage = "正在重新连接音源...",
             )
+            playbackErrorRetryJob = viewModelScope.launch {
+                delay(PLAYBACK_ERROR_RETRY_DELAY_MS)
+                if (retryRequestId != latestPlaybackRequestId || retrySource != activePlaybackSource) return@launch
+                if (playbackState.currentTrack?.id != failedTrack.id) return@launch
+                playbackErrorRetryJob = null
+                prepareTrackForPlayback(
+                    queue = clearedPlaylist,
+                    index = currentIndex,
+                    playWhenReady = true,
+                    startPositionMs = resumePosition,
+                    source = retrySource,
+                )
+            }
             return
         }
 
@@ -1444,7 +1495,12 @@ class PlayerViewModel(
         if (queue.isEmpty() || index !in queue.indices) return
 
         playbackResolveJob?.cancel()
+        playbackErrorRetryJob?.cancel()
         queuePrefetchJob?.cancel()
+        radioRefillRetryJob?.cancel()
+        pendingAdvanceAfterRefill = false
+        lastPlayerEnded = false
+        hasRetriedDrainedRefill = false
         applyPlaybackSource(source)
 
         val normalizedQueue = queue.map(::normalizeTrack)
@@ -1532,9 +1588,11 @@ class PlayerViewModel(
                         return@onSuccess
                     }
                     if (activePlaybackSource == PlaybackSource.AI && radioSession != null) {
+                        awaitingPlayerTrackId = null
                         queueMoreAiRecommendations(force = true, advanceToFirstNewTrack = true)
                         return@onSuccess
                     }
+                    awaitingPlayerTrackId = null
                     playbackState = playbackState.copy(
                         currentTrack = normalizeTrack(targetTrack),
                         playlist = normalizedQueue,
@@ -1587,9 +1645,11 @@ class PlayerViewModel(
                     return@onFailure
                 }
                 if (activePlaybackSource == PlaybackSource.AI && radioSession != null) {
+                    awaitingPlayerTrackId = null
                     queueMoreAiRecommendations(force = true, advanceToFirstNewTrack = true)
                     return@onFailure
                 }
+                awaitingPlayerTrackId = null
                 playbackState = playbackState.copy(
                     currentTrack = normalizeTrack(targetTrack),
                     playlist = normalizedQueue,
@@ -1610,11 +1670,43 @@ class PlayerViewModel(
         requestId: Long,
         source: PlaybackSource,
     ) {
-        val unresolvedTracks = queue.drop(focusIndex + 1).filter { it.id.isNotBlank() && it.audioUrl.isBlank() }
-        if (unresolvedTracks.isEmpty()) return
+        val effectiveQueue = if (source == PlaybackSource.AI) {
+            val session = radioSession
+            if (session != null) {
+                val existingIds = queue.mapTo(hashSetOf()) { it.id }
+                val excludedIds = session.playedTrackIds +
+                    session.skippedTrackIds +
+                    session.unavailableTrackIds +
+                    session.discardedTrackIds
+                val remainingSessionTracks = session.queuedRecommendations
+                    .map { normalizeTrack(it.track) }
+                    .filter { track ->
+                        track.id.isNotBlank() &&
+                            track.id !in existingIds &&
+                            track.id !in excludedIds
+                    }
+                if (remainingSessionTracks.isEmpty()) queue else queue + remainingSessionTracks
+            } else {
+                queue
+            }
+        } else {
+            queue
+        }
+        val unresolvedTracks = effectiveQueue.drop(focusIndex + 1).filter { it.id.isNotBlank() && it.audioUrl.isBlank() }
+        val hasResolvedOrphans = effectiveQueue.size > queue.size &&
+            effectiveQueue.drop(queue.size).any { it.audioUrl.isNotBlank() }
+        if (unresolvedTracks.isEmpty()) {
+            if (hasResolvedOrphans) {
+                publishResolvedQueue(effectiveQueue, requestId, source)
+            }
+            return
+        }
         queuePrefetchJob?.cancel()
         queuePrefetchJob = viewModelScope.launch {
-            var resolvedQueue = queue
+            var resolvedQueue = effectiveQueue
+            if (hasResolvedOrphans) {
+                publishResolvedQueue(resolvedQueue, requestId, source)
+            }
             // Resolve the next song first, then small batches instead of flooding all providers.
             val batches = listOf(unresolvedTracks.take(1)) + unresolvedTracks.drop(1).chunked(3)
             for (batch in batches) {
@@ -1704,10 +1796,11 @@ class PlayerViewModel(
         if (index < 0) return
         val merged = playable.toMutableList().apply { this[index] = currentTrack }
         playbackState = playbackState.copy(playlist = merged, currentIndex = index)
-        val pending = pendingPlayerCommand
-        if (pending is PlayerCommand.LoadTrack && pending.queue.getOrNull(pending.index)?.id == currentTrack.id) {
+        val head = playerCommandQueue.firstOrNull()
+        if (head is PlayerCommand.LoadTrack && head.queue.getOrNull(head.index)?.id == currentTrack.id) {
             // First load has not reached the controller yet; do not replace it with an update.
-            pendingPlayerCommand = pending.copy(queue = merged, index = index)
+            playerCommandQueue[0] = head.copy(queue = merged, index = index)
+            syncPendingPlayerCommand()
         } else {
             emitPlayerCommand(PlayerCommand.UpdateQueue(nextPlayerCommandId(), merged, currentTrack.id))
         }
@@ -1782,7 +1875,10 @@ class PlayerViewModel(
         startPositionMs: Long,
         source: PlaybackSource,
     ) {
-        if (queue.isEmpty() || index !in queue.indices) return
+        if (queue.isEmpty() || index !in queue.indices) {
+            awaitingPlayerTrackId = null
+            return
+        }
 
         applyPlaybackSource(source)
 
@@ -1791,9 +1887,14 @@ class PlayerViewModel(
             .map(::normalizeTrack)
             .filter { track -> track.audioUrl.isNotBlank() }
         val playableIndex = playableQueue.indexOfFirst { track -> track.id == requestedTrackId }
-        if (playableIndex < 0) return
+        if (playableIndex < 0) {
+            awaitingPlayerTrackId = null
+            return
+        }
 
         val currentTrack = playableQueue[playableIndex]
+        awaitingPlayerTrackId = currentTrack.id
+        lastPlayerEnded = false
         lastPlaybackExposureTrackId = null
         if (lastDiagnosedPlaybackTrackId != currentTrack.id) {
             radioDiagnosticLogger.debug(
@@ -1893,7 +1994,12 @@ class PlayerViewModel(
         advanceToFirstNewTrack: Boolean = false,
     ) {
         val session = radioSession ?: return
-        if (session.isLoadingMore) return
+        if (session.isLoadingMore) {
+            if (advanceToFirstNewTrack) {
+                pendingAdvanceAfterRefill = true
+            }
+            return
+        }
 
         val currentTrackId = playbackState.currentTrack?.id
         val sessionCurrentIndex = session.queuedRecommendations.indexOfFirst { recommendation ->
@@ -1919,8 +2025,12 @@ class PlayerViewModel(
         val config = buildAiServiceConfig()
 
         val favorites = favoritesState.tracks.map(::normalizeTrack)
-        if (favorites.isEmpty()) return
+        if (favorites.isEmpty()) {
+            pendingAdvanceAfterRefill = false
+            return
+        }
 
+        radioRefillRetryJob?.cancel()
         val sessionId = session.sessionId
         val nextSessionState = session.copy(
             isLoadingMore = true,
@@ -1994,11 +2104,7 @@ class PlayerViewModel(
                     boundaryState = result.updatedSession.boundaryState,
                     statusLabel = result.updatedSession.statusLabel,
                     isLoadingMore = false,
-                    lastAutoAppendRemainingCount = if (appendedTracks.isEmpty()) {
-                        -1
-                    } else {
-                        nextSessionState.lastAutoAppendRemainingCount
-                    },
+                    lastAutoAppendRemainingCount = -1,
                     nextAutoRetryAtMs = if (appendedTracks.isEmpty()) {
                         System.currentTimeMillis() + RADIO_AUTO_RETRY_DELAY_MS
                     } else {
@@ -2009,6 +2115,16 @@ class PlayerViewModel(
                     recentSeedIds = result.updatedSession.recentSeedIds,
                     intentLabel = result.updatedSession.intentLabel,
                 )
+                val shouldAdvance = advanceToFirstNewTrack ||
+                    pendingAdvanceAfterRefill ||
+                    (lastPlayerEnded && playbackState.currentIndex >= playbackState.playlist.lastIndex)
+                if (appendedTracks.isEmpty() && shouldAdvance) {
+                    if (scheduleDrainedRefillRetryIfEligible(sessionId, updatedSession)) {
+                        return@onSuccess
+                    }
+                }
+                pendingAdvanceAfterRefill = false
+                hasRetriedDrainedRefill = false
                 radioSession = updatedSession
                 persistRadioRecommendations(updatedSession.queuedRecommendations)
                 aiRecommendationState = aiRecommendationState.copy(
@@ -2026,7 +2142,7 @@ class PlayerViewModel(
                 )
 
                 if (appendedTracks.isEmpty()) {
-                    if (advanceToFirstNewTrack) {
+                    if (shouldAdvance) {
                         stopRadioPlaybackWithPausedFallbackQueue(
                             statusLabel = RADIO_DEGRADED_LABEL,
                             isDegraded = true,
@@ -2038,6 +2154,7 @@ class PlayerViewModel(
                         currentIndex = playbackState.currentIndex,
                         queue = playbackState.playlist,
                         isPlaying = playbackState.isPlaying,
+                        playbackEnded = lastPlayerEnded,
                     )
                     return@onSuccess
                 }
@@ -2049,7 +2166,7 @@ class PlayerViewModel(
                     .filter { it.id in queuedTrackIds || it.id == currentTrackIdNow }
                 val updatedQueue = (retainedPlaybackQueue + appendedTracks.map { it.track })
                     .distinctBy(Track::id)
-                val targetIndex = if (advanceToFirstNewTrack) {
+                val targetIndex = if (shouldAdvance) {
                     val firstAppendedTrackId = appendedTracks.firstOrNull()?.track?.id.orEmpty()
                     updatedQueue.indexOfFirst { track -> track.id == firstAppendedTrackId }
                         .takeIf { it >= 0 }
@@ -2060,7 +2177,7 @@ class PlayerViewModel(
                         .takeIf { it >= 0 }
                         ?: 0
                 }
-                if (advanceToFirstNewTrack) {
+                if (shouldAdvance) {
                     prepareTrackForPlayback(updatedQueue, targetIndex, true, source = PlaybackSource.AI)
                 } else {
                     publishResolvedQueue(updatedQueue, latestPlaybackRequestId, PlaybackSource.AI)
@@ -2071,6 +2188,15 @@ class PlayerViewModel(
                 val activeSession = radioSession
                 if (activeSession?.sessionId != sessionId) return@onFailure
 
+                val needsAdvance = advanceToFirstNewTrack ||
+                    pendingAdvanceAfterRefill ||
+                    (lastPlayerEnded && playbackState.currentIndex >= playbackState.playlist.lastIndex)
+                if (needsAdvance && scheduleDrainedRefillRetryIfEligible(sessionId, activeSession)) {
+                    return@onFailure
+                }
+
+                pendingAdvanceAfterRefill = false
+                hasRetriedDrainedRefill = false
                 radioSession = activeSession.copy(
                     isLoadingMore = false,
                     lastAutoAppendRemainingCount = -1,
@@ -2097,6 +2223,37 @@ class PlayerViewModel(
                 queueMoreAiRecommendations(force = true)
             }
         }
+    }
+
+    private fun scheduleDrainedRefillRetryIfEligible(
+        sessionId: Long,
+        activeSession: RadioSessionState,
+    ): Boolean {
+        if (hasRetriedDrainedRefill || activePlaybackSource != PlaybackSource.AI) return false
+        hasRetriedDrainedRefill = true
+        pendingAdvanceAfterRefill = true
+        radioSession = activeSession.copy(
+            isLoadingMore = false,
+            lastAutoAppendRemainingCount = -1,
+            nextAutoRetryAtMs = 0L,
+        )
+        aiRecommendationState = aiRecommendationState.copy(
+            isLoadingMore = true,
+            errorMessage = null,
+            skippedCount = activeSession.skippedTrackIds.size,
+        )
+        radioRefillRetryJob?.cancel()
+        radioRefillRetryJob = viewModelScope.launch {
+            delay(RADIO_DRAINED_RETRY_DELAY_MS)
+            if (
+                activePlaybackSource == PlaybackSource.AI &&
+                radioSession?.sessionId == sessionId &&
+                pendingAdvanceAfterRefill
+            ) {
+                queueMoreAiRecommendations(force = true, advanceToFirstNewTrack = true)
+            }
+        }
+        return true
     }
 
     private fun maybeAutoQueueMoreAiRecommendations(
@@ -2329,14 +2486,19 @@ class PlayerViewModel(
         currentIndex: Int,
         queue: List<Track>,
         isPlaying: Boolean,
+        playbackEnded: Boolean = lastPlayerEnded,
     ) {
         if (activePlaybackSource != PlaybackSource.AI) return
         if (queue.isEmpty()) return
         if (currentIndex != queue.lastIndex) return
         if (isPlaying) return
+        if (playbackState.isPreparing) return
+        if (pendingAdvanceAfterRefill) return
         if (radioSession?.isLoadingMore == true) return
+        if (radioRefillRetryJob?.isActive == true) return
         if (currentTrack.durationMs <= 0L) return
-        if (playbackState.currentPositionMs < currentTrack.durationMs - 2_000L) return
+        val isAtEnd = playbackEnded || playbackState.currentPositionMs >= currentTrack.durationMs - 2_000L
+        if (!isAtEnd) return
 
         recordAiCompletionIfEligible(
             track = currentTrack,
@@ -2433,8 +2595,12 @@ class PlayerViewModel(
         activePlaybackSource = PlaybackSource.REGULAR
         latestAiSessionId += 1L
         radioSession = null
+        radioRefillRetryJob?.cancel()
         playRadioAfterCurrentRefresh = false
         pendingRadioReplan = false
+        pendingAdvanceAfterRefill = false
+        lastPlayerEnded = false
+        hasRetriedDrainedRefill = false
         latestCompletedRadioTrackId = null
         suppressedRadioCompletionTrackId = null
         radioSessionStore.setRadioActive(false)
@@ -2861,7 +3027,30 @@ class PlayerViewModel(
     }
 
     private fun emitPlayerCommand(command: PlayerCommand) {
-        pendingPlayerCommand = command
+        when (command) {
+            is PlayerCommand.LoadTrack -> {
+                playerCommandQueue.clear()
+                playerCommandQueue.addLast(command)
+            }
+            is PlayerCommand.UpdateQueue -> {
+                val existingIndex = playerCommandQueue.indexOfFirst { it is PlayerCommand.UpdateQueue }
+                if (existingIndex >= 0) {
+                    playerCommandQueue[existingIndex] = command
+                } else {
+                    playerCommandQueue.addLast(command)
+                }
+            }
+            is PlayerCommand.SetPlayWhenReady,
+            is PlayerCommand.SeekTo,
+            -> {
+                playerCommandQueue.addLast(command)
+            }
+        }
+        syncPendingPlayerCommand()
+    }
+
+    private fun syncPendingPlayerCommand() {
+        pendingPlayerCommand = playerCommandQueue.firstOrNull()
     }
 
     private fun nextPlayerCommandId(): Long {

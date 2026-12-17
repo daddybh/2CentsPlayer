@@ -2,6 +2,7 @@
 // This file is intentionally outside the shipping app and Xcode's production targets.
 import SwiftUI
 import AVFoundation
+import Darwin
 import PlayerCore
 
 @main
@@ -35,13 +36,16 @@ actor SmokeMusic: MusicServing {
     let shortURL: URL
     private var failures: Set<String> = []
     private var delays: [String: UInt64] = [:]
+    private var stalledURL: String?
     private(set) var resolves: [String: Int] = [:]
     private(set) var lyricLoads: [String: Int] = [:]
     init() throws {
         fullURL = try Self.wave(seconds: 180, name: "functional-full.wav")
         shortURL = try Self.wave(seconds: 8, name: "functional-short.wav")
     }
-    func configure(failures: Set<String> = [], delays: [String: UInt64] = [:]) { self.failures = failures; self.delays = delays }
+    func configure(failures: Set<String> = [], delays: [String: UInt64] = [:], stalledURL: String? = nil) {
+        self.failures = failures; self.delays = delays; self.stalledURL = stalledURL
+    }
     func resolve(_ track: Track) async throws -> Track {
         resolves[track.sourceId, default: 0] += 1
         try await Task.sleep(nanoseconds: delays[track.sourceId] ?? 20_000_000)
@@ -49,6 +53,8 @@ actor SmokeMusic: MusicServing {
         var result = track
         if track.sourceId == "flaky" && resolves[track.sourceId] == 1 {
             result.audioUrl = fullURL.deletingLastPathComponent().appendingPathComponent("missing-\(UUID()).wav").absoluteString
+        } else if track.sourceId == "stalled" && resolves[track.sourceId] == 1, let stalledURL {
+            result.audioUrl = stalledURL
         } else { result.audioUrl = (track.sourceId == "short" ? shortURL : fullURL).absoluteString }
         return result
     }
@@ -97,6 +103,79 @@ actor SmokeRecommendations: RadioRecommending {
     }
 }
 
+actor ControlledSmokeRecommendations: RadioRecommending {
+    private var calls = 0
+    private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var responses: [Int: CheckedContinuation<Result<[String], Error>, Never>] = [:]
+    func replenish(settings: RecommendationSettings, apiKey: String, favorites: [Track], history: RadioHistorySnapshot,
+                   session: RadioSession, minimum: Int, fastStart: Bool) async throws -> RadioReplenishment {
+        calls += 1
+        let index = calls
+        waiters.removeValue(forKey: index)?.resume()
+        let result: Result<[String], Error> = await withCheckedContinuation { responses[index] = $0 }
+        let ids = try result.get()
+        let items = ids.map { RadioRecommendation(track: smokeTrack($0), reason: "测试推荐") }
+        var updated = session; updated.queuedRecommendations += items
+        return RadioReplenishment(appended: items, suggestionCount: items.count, updatedSession: updated, exposedSeedIds: favorites.map(\.id), attempts: 1, aiRequests: 0)
+    }
+    func callCount() -> Int { calls }
+    func waitForCall(_ index: Int) async throws {
+        if calls >= index { return }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            if calls >= index { c.resume() } else { waiters[index] = c }
+        }
+    }
+    func finish(_ index: Int, ids: [String]) {
+        responses.removeValue(forKey: index)?.resume(returning: .success(ids))
+    }
+    func fail(_ index: Int, message: String) {
+        responses.removeValue(forKey: index)?.resume(returning: .failure(SmokeFailure(description: message)))
+    }
+}
+
+final class HangingHTTPServer {
+    private var fd: Int32
+    let port: UInt16
+    var urlString: String { "http://127.0.0.1:\(port)/stalled.mp3" }
+    init() throws {
+        let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { throw SmokeFailure(description: "socket() failed") }
+        var yes: Int32 = 1
+        setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, Darwin.listen(sock, 4) == 0 else {
+            Darwin.close(sock)
+            throw SmokeFailure(description: "bind/listen failed")
+        }
+        var boundAddr = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &boundAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(sock, $0, &len)
+            }
+        }
+        guard named == 0 else {
+            Darwin.close(sock)
+            throw SmokeFailure(description: "getsockname failed")
+        }
+        fd = sock
+        port = UInt16(bigEndian: boundAddr.sin_port)
+    }
+    func close() {
+        if fd >= 0 { Darwin.close(fd); fd = -1 }
+    }
+    deinit { close() }
+}
+
 func smokeTrack(_ id: String) -> Track { Track(sourceId: id, title: "歌曲 \(id)", artist: "歌手 \(id)", durationMs: 180_000) }
 
 @MainActor
@@ -114,6 +193,9 @@ final class FunctionalSmokeSuite {
         await check("设置变更取消旧请求，暂停不会被新电台覆盖") { try await self.testSettingsWhileLoading() }
         await check("过期电台自动重建，有效缓存暂停恢复") { try await self.testRestore() }
         await check("收藏随机播放保持完整歌曲集合") { try await self.testShuffle() }
+        await check("队尾遭遇空自动补歌时强制补歌并续播") { try await self.testEndOfQueueDuringEmptyAutoRefill() }
+        await check("播放卡顿或缓冲超时自动恢复") { try await self.testMidSongStallRecovery() }
+        await check("首播不等待慢速备选轨道") { try await self.testForegroundDoesNotWaitForSlowBackup() }
         for key in testKeys { try? key.save("") }
         return results
     }
@@ -126,7 +208,9 @@ final class FunctionalSmokeSuite {
         for _ in 0..<200 { if await predicate() { return }; try await Task.sleep(for: .milliseconds(30)) }
         throw SmokeFailure(description: "等待超时：\(description)")
     }
-    private func environment(music: SmokeMusic, engine: SmokeRecommendations = SmokeRecommendations(), snapshot: LibrarySnapshot? = nil) throws -> (PlayerStore, AVPlayer) {
+    private func environment(music: SmokeMusic, engine: any RadioRecommending = SmokeRecommendations(), snapshot: LibrarySnapshot? = nil,
+                             stallTimeout: Duration = .seconds(12), recoveryDelay: Duration = .milliseconds(800),
+                             refillRetryDelay: Duration = .seconds(2)) throws -> (PlayerStore, AVPlayer) {
         let id = UUID().uuidString
         let storage = LibraryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("smoke-\(id)/library.json"))
         if let snapshot { try storage.save(snapshot) }
@@ -134,7 +218,8 @@ final class FunctionalSmokeSuite {
         let keychain = KeychainStore(service: "com.twocents.smoke.\(id)")
         testKeys.append(keychain)
         let store = PlayerStore(music: music, storage: storage, keychain: keychain,
-            defaults: UserDefaults(suiteName: "com.twocents.smoke.\(id)")!, player: av, systemIntegration: false, recommender: engine)
+            defaults: UserDefaults(suiteName: "com.twocents.smoke.\(id)")!, player: av, systemIntegration: false, recommender: engine,
+            stallTimeout: stallTimeout, recoveryDelay: recoveryDelay, refillRetryDelay: refillRetryDelay)
         return (store, av)
     }
     private func clean(_ store: PlayerStore) { store.pause(); store.stopRadio() }
@@ -257,5 +342,64 @@ final class FunctionalSmokeSuite {
         store.playFavorites(shuffle: true); store.pause()
         try await eventually("随机播放") { av.currentItem?.status == .readyToPlay }
         try require(Set(store.queue.tracks.map(\.id)) == Set(store.favorites.map(\.id)) && store.queue.tracks.count == 4, "随机播放丢失或重复歌曲")
+    }
+    private func testEndOfQueueDuringEmptyAutoRefill() async throws {
+        let music = try SmokeMusic()
+        let engine = ControlledSmokeRecommendations()
+        let (store, av) = try environment(music: music, engine: engine, refillRetryDelay: .milliseconds(100)); defer { clean(store) }
+        store.toggleFavorite(smokeTrack("seed"))
+        store.startRadio()
+        try await engine.waitForCall(1)
+        await engine.finish(1, ids: ["a"])
+        try await eventually("首曲就绪") { store.current?.sourceId == "a" && av.currentItem?.status == .readyToPlay }
+        // Auto-refill starts while playing the only track.
+        try await engine.waitForCall(2)
+        // Song finishes while the non-forced refill is still in flight.
+        NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: av.currentItem)
+        try await Task.sleep(for: .milliseconds(50))
+        // Non-forced refill returns empty; store must force-refill instead of killing radio.
+        await engine.finish(2, ids: [])
+        try await eventually("触发强制补歌") {
+            await engine.callCount() >= 3 || !store.radioActive
+        }
+        try require(store.radioActive, "空自动补歌导致电台被提前停止")
+        try await engine.waitForCall(3)
+        // First forced refill fails transiently; store retries once before giving up.
+        await engine.fail(3, message: "transient")
+        try await engine.waitForCall(4)
+        await engine.finish(4, ids: ["b", "c"])
+        try await eventually("续播新曲") { store.current?.sourceId == "b" && av.currentItem?.status == .readyToPlay }
+        try require(store.radioActive && store.wantsPlayback, "强制补歌后未保持电台播放")
+    }
+    private func testMidSongStallRecovery() async throws {
+        let server = try HangingHTTPServer()
+        defer { server.close() }
+        let music = try SmokeMusic()
+        await music.configure(stalledURL: server.urlString)
+        let (store, av) = try environment(music: music, stallTimeout: .milliseconds(400), recoveryDelay: .milliseconds(50))
+        defer { clean(store) }
+        let track = smokeTrack("stalled")
+        store.play([track], startingAt: track)
+        try await eventually("缓冲超时后自动重解析并起播") {
+            let count = await music.resolves["stalled"] ?? 0
+            return count >= 2 && av.currentItem?.status == .readyToPlay && av.timeControlStatus == .playing
+        }
+        // Simulate a mid-song AVPlayer stall notification and verify automatic resume.
+        av.pause()
+        try await eventually("模拟器暂停生效") { av.timeControlStatus == .paused }
+        NotificationCenter.default.post(name: .AVPlayerItemPlaybackStalled, object: av.currentItem)
+        try await eventually("卡顿通知后自动续播") { av.timeControlStatus == .playing && store.wantsPlayback }
+    }
+    private func testForegroundDoesNotWaitForSlowBackup() async throws {
+        let music = try SmokeMusic()
+        await music.configure(delays: ["a": 20_000_000, "b": 4_000_000_000, "c": 4_000_000_000])
+        let engine = SmokeRecommendations(ids: ["a", "b", "c", "d"])
+        let (store, av) = try environment(music: music, engine: engine); defer { clean(store) }
+        store.toggleFavorite(smokeTrack("seed"))
+        let started = ContinuousClock.now
+        store.startRadio()
+        try await eventually("首曲就绪") { store.current?.sourceId == "a" && av.currentItem?.status == .readyToPlay }
+        let elapsed = ContinuousClock.now - started
+        try require(elapsed < .seconds(2), "首播被慢速备选轨道拖慢：\(elapsed)")
     }
 }

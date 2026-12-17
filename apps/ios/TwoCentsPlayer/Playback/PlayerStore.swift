@@ -43,6 +43,10 @@ final class PlayerStore {
     @ObservationIgnored private let storage: LibraryStore
     @ObservationIgnored private let keychain: KeychainStore
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let systemIntegration: Bool
+    @ObservationIgnored private let stallTimeout: Duration
+    @ObservationIgnored private let recoveryDelay: Duration
+    @ObservationIgnored private let refillRetryDelay: Duration
     @ObservationIgnored private var storageWritable = true
     @ObservationIgnored private var playTask: Task<Void, Never>?
     @ObservationIgnored private var lyricsTask: Task<Void, Never>?
@@ -51,6 +55,9 @@ final class PlayerStore {
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
     @ObservationIgnored private var metadataTask: Task<Void, Never>?
     @ObservationIgnored private var audioQualityTask: Task<Void, Never>?
+    @ObservationIgnored private var stallTask: Task<Void, Never>?
+    @ObservationIgnored private var recoveryTask: Task<Void, Never>?
+    @ObservationIgnored private var refillRetryTask: Task<Void, Never>?
     @ObservationIgnored private var lyricsGeneration = UUID()
     @ObservationIgnored private var requestedLyricsId: String?
     @ObservationIgnored private var catalogDurationMs = 0
@@ -58,6 +65,7 @@ final class PlayerStore {
     @ObservationIgnored private var isResolving = false
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var radioGeneration = UUID()
+    @ObservationIgnored private var radioTaskId = UUID()
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
     @ObservationIgnored private var rateObservation: NSKeyValueObservation?
     @ObservationIgnored private var timeObserver: Any?
@@ -69,13 +77,20 @@ final class PlayerStore {
     @ObservationIgnored private var playbackRecoveryAttempt = 0
     @ObservationIgnored private var unavailableProbeCount = 0
     @ObservationIgnored private var advanceAfterRefill = false
+    @ObservationIgnored private var pendingForcedRefill = false
+    @ObservationIgnored private var drainedRefillRetried = false
+    @ObservationIgnored private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
 
     init(music: any MusicServing = MusicService(), storage: LibraryStore = LibraryStore(),
          keychain: KeychainStore = KeychainStore(), defaults: UserDefaults = .standard, player: AVPlayer = AVPlayer(),
-         systemIntegration: Bool = true, recommender: (any RadioRecommending)? = nil) {
+         systemIntegration: Bool = true, recommender: (any RadioRecommending)? = nil,
+         stallTimeout: Duration = .seconds(12), recoveryDelay: Duration = .milliseconds(800),
+         refillRetryDelay: Duration = .seconds(2)) {
         preparation = PlaybackPreparation(music: music)
         lyricsLibrary = LyricsLibrary(music: music)
         self.music = music; self.storage = storage; self.keychain = keychain; self.defaults = defaults; self.player = player
+        self.systemIntegration = systemIntegration
+        self.stallTimeout = stallTimeout; self.recoveryDelay = recoveryDelay; self.refillRetryDelay = refillRetryDelay
         let logger = Logger(subsystem: "com.twocents.player", category: "radio")
         radio = RadioController(engine: recommender ?? RadioService(music: music, diagnostic: { logger.debug("\($0, privacy: .public)") }))
         settings = defaults.data(forKey: "recommendation-settings").flatMap { try? JSONDecoder().decode(RecommendationSettings.self, from: $0) } ?? RecommendationSettings()
@@ -110,8 +125,15 @@ final class PlayerStore {
         rateObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.isPlaying = self.player.timeControlStatus == .playing
-                self.isPreparing = self.isResolving || (self.wantsPlayback && self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+                let status = self.player.timeControlStatus
+                self.isPlaying = status == .playing
+                self.isPreparing = self.isResolving || (self.wantsPlayback && status == .waitingToPlayAtSpecifiedRate)
+                if status == .playing {
+                    self.cancelStallWatchdog()
+                    if !self.advanceAfterRefill { self.endBackgroundTask() }
+                } else {
+                    self.armStallWatchdogIfNeeded()
+                }
                 self.updateNowPlaying()
             }
         }
@@ -153,10 +175,24 @@ final class PlayerStore {
                 self.recoverPlayback("播放中断，请重试或切换下一首")
             }
         })
+        notifications.append(center.addObserver(forName: .AVPlayerItemPlaybackStalled, object: nil, queue: .main) { [weak self] notification in
+            guard let item = notification.object as? AVPlayerItem else { return }
+            Task { @MainActor [weak self] in
+                guard let self, item === self.player.currentItem, self.wantsPlayback else { return }
+                try? self.activateAudio()
+                self.player.play()
+                self.armStallWatchdogIfNeeded()
+            }
+        })
     }
 
     deinit {
         playTask?.cancel(); lyricsTask?.cancel(); artworkTask?.cancel(); radioTask?.cancel(); prefetchTask?.cancel(); metadataTask?.cancel(); audioQualityTask?.cancel()
+        stallTask?.cancel(); recoveryTask?.cancel(); refillRetryTask?.cancel()
+        if backgroundTaskId != .invalid {
+            let id = backgroundTaskId
+            Task { @MainActor in UIApplication.shared.endBackgroundTask(id) }
+        }
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         notifications.forEach(NotificationCenter.default.removeObserver)
         commands.forEach { $0.0.removeTarget($0.1) }
@@ -237,6 +273,12 @@ final class PlayerStore {
         playRadioAfterPreparation = false
         radio.consumeStartupRefresh()
         advanceAfterRefill = false
+        pendingForcedRefill = false
+        drainedRefillRetried = false
+        refillRetryTask?.cancel(); refillRetryTask = nil
+        recoveryTask?.cancel(); recoveryTask = nil
+        cancelStallWatchdog()
+        endBackgroundTask()
         resumeAfterInterruption = false
         player.pause()
         isPlaying = false
@@ -248,7 +290,7 @@ final class PlayerStore {
         guard current != nil else { return }
         wantsPlayback = true
         if player.currentItem == nil { beginCurrent(startPosition: position); return }
-        do { try activateAudio(); player.play() }
+        do { try activateAudio(); player.play(); armStallWatchdogIfNeeded() }
         catch { failPlayback(error.localizedDescription) }
         updateNowPlaying()
     }
@@ -271,12 +313,21 @@ final class PlayerStore {
         if !recovering { playbackRecoveryAttempt = 0 }
         radio.beginTrack(track)
         advanceAfterRefill = false
+        pendingForcedRefill = false
+        drainedRefillRetried = false
         generation = UUID()
         let token = generation
         playTask?.cancel(); lyricsTask?.cancel(); artworkTask?.cancel(); prefetchTask?.cancel(); metadataTask?.cancel(); audioQualityTask?.cancel()
+        recoveryTask?.cancel(); recoveryTask = nil
+        refillRetryTask?.cancel(); refillRetryTask = nil
+        cancelStallWatchdog()
+        if autoplay { beginBackgroundTaskIfNeeded() } else { endBackgroundTask() }
         itemObservation = nil
         audioQuality = nil; audioQualityLoading = true
-        player.pause(); player.replaceCurrentItem(with: nil)
+        player.pause()
+        player.currentItem?.cancelPendingSeeks()
+        player.currentItem?.asset.cancelLoading()
+        player.replaceCurrentItem(with: nil)
         isPlaying = false; isPreparing = true; isResolving = true; wantsPlayback = autoplay
         position = startPosition; catalogDurationMs = track.durationMs; duration = Double(track.durationMs) / 1000
         errorMessage = nil; artwork = nil
@@ -284,13 +335,15 @@ final class PlayerStore {
         enrichCurrentTrack(token: token)
         updateNowPlaying(); persist()
         let isRadioSelection = radioActive
-        let blocked = (radio.session?.unavailableTrackIds ?? []).union(radio.session?.skippedTrackIds ?? [])
+        let blocked = (radio.session?.unavailableTrackIds ?? [])
+            .union(radio.session?.skippedTrackIds ?? [])
+            .union(radio.session?.discardedTrackIds ?? [])
         let window = isRadioSelection ? Array(queue.tracks.dropFirst(queue.index).filter { $0.id == track.id || !blocked.contains($0.id) }.prefix(3)) : [track]
         playTask = Task { [weak self] in
             guard let self else { return }
             do {
                 await self.preparation.retainRequests(for: Set(self.queue.tracks.map(\.id)))
-                let results = try await self.preparation.window(window, forceFirst: recovering)
+                let results = try await self.preparation.firstPlayable(window, forceFirst: recovering)
                 try Task.checkCancellation()
                 guard self.generation == token else { return }
                 if isRadioSelection {
@@ -300,7 +353,9 @@ final class PlayerStore {
                     throw PlayerError.message(results.first?.errorMessage ?? "暂时没有可播放的音源")
                 }
                 guard let liveIndex = self.queue.tracks.firstIndex(where: { $0.id == prepared.track.id }),
-                      let url = URL(string: prepared.track.audioUrl) else { return }
+                      let url = URL(string: prepared.track.audioUrl) else {
+                    throw PlayerError.message("播放地址异常，正在尝试恢复")
+                }
                 let changedSelection = prepared.track.id != track.id
                 let existing = self.queue.tracks[liveIndex]
                 var resolved = existing.mergingMetadata(from: prepared.track)
@@ -314,7 +369,13 @@ final class PlayerStore {
                     self.requestedLyricsId = nil; self.loadLyrics(); self.enrichCurrentTrack(token: token)
                 }
                 self.radio.markAvailable(resolved)
-                let item = AVPlayerItem(url: url)
+                let item: AVPlayerItem
+                if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "okhttp/3.10.0"]])
+                    item = AVPlayerItem(asset: asset)
+                } else {
+                    item = AVPlayerItem(url: url)
+                }
                 self.isResolving = false
                 self.player.replaceCurrentItem(with: item)
                 self.itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
@@ -332,7 +393,11 @@ final class PlayerStore {
                 if desiredPosition > 0 {
                     self.player.seek(to: CMTime(seconds: desiredPosition, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
                 }
-                if self.wantsPlayback { try self.activateAudio(); self.player.play() }
+                if self.wantsPlayback {
+                    try self.activateAudio()
+                    self.player.play()
+                    self.armStallWatchdogIfNeeded()
+                }
                 self.recent.removeAll { $0.id == resolved.id }
                 self.recent.insert(resolved.withoutStream, at: 0)
                 self.recent = Array(self.recent.prefix(100))
@@ -464,7 +529,11 @@ final class PlayerStore {
         let shouldPlay = wantsPlayback
         radio.markUnavailable(track)
         errorMessage = "已跳过异常短音源：\(track.title)"
-        player.pause(); player.replaceCurrentItem(with: nil); isPlaying = false; isPreparing = false; isResolving = false
+        player.pause()
+        player.currentItem?.cancelPendingSeeks()
+        player.currentItem?.asset.cancelLoading()
+        player.replaceCurrentItem(with: nil)
+        isPlaying = false; isPreparing = false; isResolving = false
         unavailableProbeCount += 1
         Task { await preparation.invalidate(track.id) }
         if unavailableProbeCount < 3 && shouldPlay { advance(manual: false) }
@@ -474,10 +543,20 @@ final class PlayerStore {
     }
 
     private func recoverPlayback(_ message: String) {
+        guard recoveryTask == nil else { return }
         let shouldPlay = wantsPlayback
         if playbackRecoveryAttempt < 1 {
             playbackRecoveryAttempt += 1
-            beginCurrent(startPosition: position, recovering: true, autoplay: shouldPlay)
+            cancelStallWatchdog()
+            let token = generation
+            let delay = recoveryDelay
+            if shouldPlay { isPreparing = true }
+            recoveryTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self, self.generation == token else { return }
+                self.recoveryTask = nil
+                self.beginCurrent(startPosition: self.position, recovering: true, autoplay: shouldPlay && self.wantsPlayback)
+            }
             return
         }
         if let track = current { radio.markUnavailable(track) }
@@ -492,10 +571,63 @@ final class PlayerStore {
 
     private func failPlayback(_ message: String) {
         audioQualityTask?.cancel(); audioQualityLoading = false
-        player.pause(); player.replaceCurrentItem(with: nil)
+        recoveryTask?.cancel(); recoveryTask = nil
+        cancelStallWatchdog()
+        endBackgroundTask()
+        player.pause()
+        player.currentItem?.cancelPendingSeeks()
+        player.currentItem?.asset.cancelLoading()
+        player.replaceCurrentItem(with: nil)
         wantsPlayback = false; isPlaying = false; isPreparing = false; isResolving = false
         errorMessage = message
         updateNowPlaying(); persist()
+    }
+
+    private func cancelStallWatchdog() {
+        stallTask?.cancel()
+        stallTask = nil
+    }
+
+    private func armStallWatchdogIfNeeded() {
+        guard wantsPlayback, !isResolving, player.currentItem != nil, player.timeControlStatus != .playing else {
+            cancelStallWatchdog()
+            return
+        }
+        guard stallTask == nil, recoveryTask == nil else { return }
+        let token = generation
+        let timeout = stallTimeout
+        let grace = min(timeout, .seconds(2))
+        stallTask = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled, let self, self.generation == token else { return }
+            guard self.wantsPlayback, !self.isResolving, self.player.currentItem != nil, self.player.timeControlStatus != .playing else {
+                self.stallTask = nil
+                return
+            }
+            if self.player.timeControlStatus == .paused {
+                try? self.activateAudio()
+                self.player.play()
+                try? await Task.sleep(for: grace)
+                guard !Task.isCancelled, self.generation == token else { return }
+            }
+            self.stallTask = nil
+            guard self.wantsPlayback, !self.isResolving, self.player.currentItem != nil, self.player.timeControlStatus != .playing else { return }
+            self.recoverPlayback("音频缓冲超时，正在尝试恢复播放")
+        }
+    }
+
+    private func beginBackgroundTaskIfNeeded() {
+        guard systemIntegration, backgroundTaskId == .invalid else { return }
+        backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "TwoCentsRadioTransition") { [weak self] in
+            Task { @MainActor [weak self] in self?.endBackgroundTask() }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTaskId != .invalid else { return }
+        let id = backgroundTaskId
+        backgroundTaskId = .invalid
+        UIApplication.shared.endBackgroundTask(id)
     }
 
     func isFavorite(_ track: Track) -> Bool { favorites.contains { $0.id == track.id } }
@@ -535,6 +667,8 @@ final class PlayerStore {
         radioGeneration = UUID()
         radioTask?.cancel()
         radioTask = nil
+        refillRetryTask?.cancel(); refillRetryTask = nil
+        pendingForcedRefill = false; drainedRefillRetried = false
         radio.replan(retainedIds: retainedIds, statusLabel: statusLabel)
         if !retained.isEmpty, let targetId = startId ?? retained.first?.id {
             queue.replace(retained, startingAt: targetId)
@@ -560,7 +694,10 @@ final class PlayerStore {
         defaults.set(try JSONEncoder().encode(settings), forKey: "recommendation-settings")
         self.settings = settings
         let shouldStart = radioActive || (radioLoading && playRadioAfterPreparation)
-        radioGeneration = UUID(); radioTask?.cancel(); radioTask = nil; radio.cancelPendingWork()
+        radioGeneration = UUID(); radioTask?.cancel(); radioTask = nil
+        refillRetryTask?.cancel(); refillRetryTask = nil
+        pendingForcedRefill = false; drainedRefillRetried = false
+        radio.cancelPendingWork()
         if !favorites.isEmpty { startRadio(autoplay: shouldStart) }
     }
 
@@ -574,9 +711,11 @@ final class PlayerStore {
         }
         radioGeneration = UUID()
         let token = radioGeneration
+        let taskId = UUID()
+        radioTaskId = taskId
         radioTask = Task { [weak self] in
             guard let self else { return }
-            defer { if self.radioGeneration == token { self.radioTask = nil } }
+            defer { if self.radioTaskId == taskId { self.radioTask = nil } }
             do {
                 let tracks = try await self.radio.start(favorites: self.favorites, settings: self.settings, apiKey: self.recommendationKey(), activate: autoplay)
                 guard !Task.isCancelled, self.radioGeneration == token else { return }
@@ -595,8 +734,12 @@ final class PlayerStore {
     func stopRadio(message: String? = nil, collapseQueue: Bool = true) {
         let wasActive = radioActive, wasResolving = isResolving, shouldPlay = wantsPlayback
         radioGeneration = UUID(); radioTask?.cancel(); radioTask = nil
+        refillRetryTask?.cancel(); refillRetryTask = nil
+        recoveryTask?.cancel(); recoveryTask = nil
         radio.stop(message: message)
         playRadioAfterPreparation = false; advanceAfterRefill = false
+        pendingForcedRefill = false; drainedRefillRetried = false
+        endBackgroundTask()
         if collapseQueue && wasActive, let track = current {
             prefetchTask?.cancel()
             queue.replace([track], startingAt: track.id)
@@ -613,16 +756,28 @@ final class PlayerStore {
     }
 
     private func refillRadio(force: Bool = false) {
-        guard radioActive, radioTask == nil, force || queue.remaining <= 3 else { return }
+        guard radioActive else { return }
+        if !force && !radio.canAutoRefill(currentId: current?.id) { return }
+        if advanceAfterRefill { beginBackgroundTaskIfNeeded() }
+        if radioTask != nil {
+            if force { pendingForcedRefill = true }
+            return
+        }
+        guard force || queue.remaining <= 3 else { return }
+        refillRetryTask?.cancel(); refillRetryTask = nil
         let token = radioGeneration
+        let taskId = UUID()
+        radioTaskId = taskId
         radioTask = Task { [weak self] in
             guard let self else { return }
-            defer { if self.radioGeneration == token { self.radioTask = nil } }
+            defer { if self.radioTaskId == taskId { self.radioTask = nil } }
             do {
                 let tracks = try await self.radio.refill(favorites: self.favorites, settings: self.settings,
                     apiKey: self.recommendationKey(), currentId: self.current?.id, force: force, waitingForTrack: self.advanceAfterRefill)
                 guard !Task.isCancelled, self.radioGeneration == token else { return }
                 if !tracks.isEmpty {
+                    self.pendingForcedRefill = false
+                    self.drainedRefillRetried = false
                     let oldId = self.current?.id
                     let queuedIds = Set(self.radio.session?.queuedRecommendations.map(\.track.id) ?? [])
                     let unavailable = self.radio.session?.unavailableTrackIds ?? []
@@ -632,23 +787,54 @@ final class PlayerStore {
                         $0.id == oldId || (queuedIds.contains($0.id) && !unavailable.contains($0.id) && !skipped.contains($0.id) && !discarded.contains($0.id))
                     }
                     self.queue.replace(Array(retained) + tracks.map(\.track), startingAt: oldId ?? tracks[0].track.id)
+                    var didAdvance = false
                     if self.advanceAfterRefill {
                         self.advanceAfterRefill = false
                         if let index = self.queue.tracks.firstIndex(where: { $0.id == tracks[0].track.id }) {
                             self.queue.select(index); self.beginCurrent()
+                            didAdvance = true
                         }
                     }
+                    if !didAdvance { self.prefetchQueue() }
+                } else if self.advanceAfterRefill && (self.pendingForcedRefill || !force) {
+                    self.pendingForcedRefill = false
+                    self.radioTask = nil
+                    self.refillRadio(force: true)
+                    return
                 } else if self.advanceAfterRefill {
-                    self.pause(); self.stopRadio(message: "暂时没有更多歌曲")
+                    self.handleDrainedRefillFailure(token: token)
+                } else {
+                    self.pendingForcedRefill = false
                 }
-                if !tracks.isEmpty { self.prefetchQueue() }
                 self.persist()
             } catch {
-                if !Task.isCancelled, self.radioGeneration == token {
-                    self.errorMessage = error.localizedDescription
-                    if self.advanceAfterRefill { self.pause(); self.stopRadio(message: "暂时没有更多歌曲") }
+                guard !Task.isCancelled, self.radioGeneration == token else { return }
+                self.errorMessage = error.localizedDescription
+                if self.advanceAfterRefill {
+                    self.handleDrainedRefillFailure(token: token)
+                } else {
+                    self.pendingForcedRefill = false
                 }
             }
+        }
+    }
+
+    private func handleDrainedRefillFailure(token: UUID) {
+        if !drainedRefillRetried {
+            drainedRefillRetried = true
+            pendingForcedRefill = false
+            radioTask = nil
+            let delay = refillRetryDelay
+            refillRetryTask?.cancel()
+            refillRetryTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self, self.radioGeneration == token, self.radioActive, self.advanceAfterRefill else { return }
+                self.refillRetryTask = nil
+                self.refillRadio(force: true)
+            }
+        } else {
+            pendingForcedRefill = false
+            pause(); stopRadio(message: "暂时没有更多歌曲")
         }
     }
 

@@ -18,11 +18,17 @@ import com.twocents.player.data.RadioSessionStore
 import com.twocents.player.data.Track
 import com.twocents.player.data.TrackSource
 import com.twocents.player.data.sourceTrackId
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -909,6 +915,611 @@ class PlayerViewModelTest {
         assertEquals("search query", viewModel.searchState.activeQuery)
         assertEquals(results.map { it.id }, viewModel.searchState.results.map { it.id })
         assertEquals(results.first().id, viewModel.playbackState.currentTrack?.id)
+    }
+
+    @Test
+    fun prepareTrackForPlayback_radioProbeFallForward_unblocksPlayerEventsAndProgress() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val neteaseSource = RecordingMusicSourceRepository(
+            source = TrackSource.NETEASE,
+            unplayableTrackIds = setOf("netease:blocked"),
+        )
+        viewModel.setPrivateField(
+            "musicLibraryRepository",
+            MusicLibraryRepository(
+                neteaseRepository = neteaseSource,
+                kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+            ),
+        )
+        val queue = listOf(
+            unresolvedTrack("blocked").copy(album = "Blocked Album", coverUrl = "https://cover.example/blocked.jpg"),
+            unresolvedTrack("playable-next").copy(album = "Next Album", coverUrl = "https://cover.example/playable-next.jpg"),
+        )
+
+        viewModel.invokePrepareTrackForPlayback(
+            queue = queue,
+            index = 0,
+            playWhenReady = true,
+            startPositionMs = 0L,
+            sourceName = "AI",
+        )
+        advanceUntilIdle()
+        var attempts = 0
+        while (viewModel.pendingPlayerCommand == null && attempts < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            attempts += 1
+        }
+
+        val loadCommand = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
+        assertEquals("netease:playable-next", loadCommand.queue[loadCommand.index].id)
+        viewModel.onPlayerCommandHandled(loadCommand.id)
+        viewModel.onPlayerQueueChanged(
+            queue = loadCommand.queue,
+            currentIndex = loadCommand.index,
+            positionMs = 5_000L,
+            durationMs = loadCommand.queue[loadCommand.index].durationMs,
+            isPlaying = true,
+            playWhenReady = true,
+        )
+        viewModel.onPlayerProgress(12_000L, loadCommand.queue[loadCommand.index].durationMs)
+
+        assertEquals(12_000L, viewModel.playbackState.currentPositionMs)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun prepareTrackForPlayback_whenResolutionFails_clearsAwaitingPlayerTrackId() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = PlayerViewModel(FakeApplication())
+        val neteaseSource = RecordingMusicSourceRepository(
+            source = TrackSource.NETEASE,
+            unplayableTrackIds = setOf("netease:blocked"),
+        )
+        viewModel.setPrivateField(
+            "musicLibraryRepository",
+            MusicLibraryRepository(
+                neteaseRepository = neteaseSource,
+                kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+            ),
+        )
+
+        viewModel.invokePrepareTrackForPlayback(
+            queue = listOf(unresolvedTrack("blocked")),
+            index = 0,
+            playWhenReady = true,
+            startPositionMs = 0L,
+            sourceName = "REGULAR",
+        )
+        advanceUntilIdle()
+        var attempts = 0
+        while (viewModel.playbackState.isPreparing && attempts < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            attempts += 1
+        }
+
+        val fallback = track("fallback", "Fallback")
+        viewModel.onPlayerQueueChanged(listOf(fallback), 0, 1_000L, fallback.durationMs, true)
+
+        assertEquals(fallback.id, viewModel.playbackState.currentTrack?.id)
+        assertEquals(1_000L, viewModel.playbackState.currentPositionMs)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun queueMoreRadioRecommendations_whenSkipNextArrivesDuringInFlightRefill_advancesAfterRefillCompletes() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val library = MusicLibraryRepository(
+            neteaseRepository = RecordingMusicSourceRepository(source = TrackSource.NETEASE),
+            kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+        )
+        val refillGate = CompletableDeferred<Unit>()
+        val appendedTrack = track("appended", "Appended").copy(
+            album = "Appended Album",
+            coverUrl = "https://cover.example/appended.jpg",
+        )
+        val gatedSource = object : RadioCandidateSource {
+            override suspend fun requestRadioCandidates(
+                settings: com.twocents.player.data.AiServiceConfig,
+                request: com.twocents.player.data.RadioRecommendationRequest,
+            ): List<AiSuggestedTrack> {
+                refillGate.await()
+                return listOf(
+                    AiSuggestedTrack(
+                        title = appendedTrack.title,
+                        artist = appendedTrack.artist,
+                        resolvedTrack = appendedTrack,
+                    ),
+                )
+            }
+        }
+        viewModel.setPrivateField("musicLibraryRepository", library)
+        viewModel.setPrivateField(
+            "radioEngine",
+            RadioReplenishmentEngine(
+                retriever = com.twocents.player.data.RadioCandidateRetriever(similarSource = gatedSource),
+                trackLookup = library,
+            ),
+        )
+        val current = track("current", "Current")
+        viewModel.onPlayerQueueChanged(listOf(current), 0, 30_000L, current.durationMs, true)
+        viewModel.setPrivateFavoritesState(FavoritesUiState(tracks = listOf(track("seed", "Seed"))))
+        viewModel.setPrivateField("radioSession", radioSession(listOf(current)))
+        viewModel.applyPlaybackSource("AI")
+
+        // Background auto-refill starts first (advanceToFirstNewTrack = false).
+        viewModel.invokeQueueMoreRecommendations(force = false, advanceToFirstNewTrack = false)
+        // User hits skipNext at end of queue while refill is still in flight.
+        viewModel.skipNext()
+        refillGate.complete(Unit)
+
+        var attempts = 0
+        while (
+            (
+                viewModel.playbackState.currentTrack?.id != appendedTrack.id ||
+                    viewModel.pendingPlayerCommand !is PlayerCommand.LoadTrack
+            ) &&
+            attempts < 50
+        ) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            attempts += 1
+        }
+
+        assertEquals(appendedTrack.id, viewModel.playbackState.currentTrack?.id)
+        val loadCommand = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
+        assertEquals(appendedTrack.id, loadCommand.queue[loadCommand.index].id)
+        assertTrue(loadCommand.playWhenReady)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun maybeEndAiPlaybackIfQueueDrained_doesNotKillRadioWhilePreparing() {
+        val viewModel = PlayerViewModel(FakeApplication())
+        val current = track("last", "Last", durationMs = 180_000L)
+        viewModel.setPrivateField("radioSession", radioSession(listOf(current)))
+        viewModel.applyPlaybackSource("AI")
+
+        viewModel.onPlayerQueueChanged(
+            queue = listOf(current),
+            currentIndex = 0,
+            positionMs = current.durationMs - 500L,
+            durationMs = current.durationMs,
+            isPlaying = false,
+            playWhenReady = true,
+            isPreparing = true,
+        )
+
+        assertEquals("AI", viewModel.getPlaybackSource())
+        assertTrue(viewModel.aiRecommendationState.isActive)
+        assertTrue(viewModel.getPrivateField("radioSession") is RadioSessionState)
+    }
+
+    @Test
+    fun emitPlayerCommand_updateQueueDoesNotDropPendingPlayOrSeekCommand() {
+        val viewModel = PlayerViewModel(FakeApplication())
+        val current = track("current", "Current")
+        val next = track("next", "Next")
+        viewModel.onPlayerQueueChanged(listOf(current), 0, 10_000L, current.durationMs, true)
+
+        viewModel.seekTo(30_000L)
+        viewModel.invokePublishQueue(listOf(current, next), "REGULAR")
+
+        val firstCommand = viewModel.pendingPlayerCommand
+        assertTrue("Expected SeekTo at queue head, got $firstCommand", firstCommand is PlayerCommand.SeekTo)
+        assertEquals(30_000L, (firstCommand as PlayerCommand.SeekTo).positionMs)
+
+        viewModel.onPlayerCommandHandled(firstCommand.id)
+        val secondCommand = viewModel.pendingPlayerCommand
+        assertTrue("Expected UpdateQueue after SeekTo, got $secondCommand", secondCommand is PlayerCommand.UpdateQueue)
+        assertEquals(listOf(current.id, next.id), (secondCommand as PlayerCommand.UpdateQueue).queue.map { it.id })
+    }
+
+    @Test
+    fun queueMoreRadioRecommendations_resetsLastAutoAppendRemainingCountAcrossWaves() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val library = MusicLibraryRepository(
+            neteaseRepository = RecordingMusicSourceRepository(source = TrackSource.NETEASE),
+            kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+        )
+        val waveTracks = ArrayDeque(
+            listOf(
+                track("wave-1", "Wave 1"),
+                track("wave-2", "Wave 2"),
+            ),
+        )
+        var requestCount = 0
+        val waveSource = object : RadioCandidateSource {
+            override suspend fun requestRadioCandidates(
+                settings: com.twocents.player.data.AiServiceConfig,
+                request: com.twocents.player.data.RadioRecommendationRequest,
+            ): List<AiSuggestedTrack> {
+                requestCount += 1
+                val next = waveTracks.removeFirstOrNull() ?: return emptyList()
+                return listOf(AiSuggestedTrack(next.title, next.artist, resolvedTrack = next))
+            }
+        }
+        viewModel.setPrivateField("musicLibraryRepository", library)
+        viewModel.setPrivateField(
+            "radioEngine",
+            RadioReplenishmentEngine(
+                retriever = com.twocents.player.data.RadioCandidateRetriever(similarSource = waveSource),
+                trackLookup = library,
+            ),
+        )
+        val track1 = track("t1", "T1")
+        val track2 = track("t2", "T2")
+        viewModel.setPrivateFavoritesState(FavoritesUiState(tracks = listOf(track("seed", "Seed"))))
+        viewModel.setPrivateField("radioSession", radioSession(listOf(track1, track2)))
+        viewModel.applyPlaybackSource("AI")
+
+        // Wave 1: remainingCount = 2 triggers replenishment and appends wave-1.
+        viewModel.onPlayerQueueChanged(listOf(track1, track2), 0, 5_000L, track1.durationMs, true)
+        var attempts = 0
+        while (viewModel.playbackState.playlist.none { it.id == "netease:wave-1" } && attempts < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            attempts += 1
+        }
+        assertEquals(1, requestCount)
+
+        // Advance to track2: remainingCount is 2 again (track2 + wave-1). Wave 2 must still trigger.
+        val queueAfterWave1 = viewModel.playbackState.playlist
+        val track2Index = queueAfterWave1.indexOfFirst { it.id == track2.id }
+        viewModel.onPlayerQueueChanged(queueAfterWave1, track2Index, 0L, track2.durationMs, true)
+        attempts = 0
+        while (viewModel.playbackState.playlist.none { it.id == "netease:wave-2" } && attempts < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            attempts += 1
+        }
+        assertEquals(2, requestCount)
+        assertTrue(viewModel.playbackState.playlist.any { it.id == "netease:wave-2" })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun prefetchUnresolvedQueue_includesRemainingUnresolvedRadioSessionTracks() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val neteaseSource = RecordingMusicSourceRepository(source = TrackSource.NETEASE)
+        viewModel.setPrivateField(
+            "musicLibraryRepository",
+            MusicLibraryRepository(
+                neteaseRepository = neteaseSource,
+                kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+            ),
+        )
+        val first = track("first", "First").copy(album = "A1", coverUrl = "https://cover.example/1.jpg")
+        val second = track("second", "Second").copy(album = "A2", coverUrl = "https://cover.example/2.jpg")
+        val orphaned = unresolvedTrack("orphaned").copy(album = "A3", coverUrl = "https://cover.example/3.jpg")
+        viewModel.setPrivateField("radioSession", radioSession(listOf(first, second, orphaned)))
+
+        // Simulate skipping to `second` when `playbackState.playlist` only held [first, second].
+        viewModel.invokePrepareTrackForPlayback(
+            queue = listOf(first, second),
+            index = 1,
+            playWhenReady = true,
+            startPositionMs = 0L,
+            sourceName = "AI",
+        )
+        var attempts = 0
+        while (viewModel.playbackState.playlist.none { it.id == orphaned.id } && attempts < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            attempts += 1
+        }
+
+        assertTrue(viewModel.playbackState.playlist.any { it.id == orphaned.id && it.audioUrl.isNotBlank() })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun replanRadioQueue_cancelsInFlightPrefetchJob() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val library = MusicLibraryRepository(
+            neteaseRepository = RecordingMusicSourceRepository(source = TrackSource.NETEASE),
+            kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+        )
+        viewModel.setPrivateField("musicLibraryRepository", library)
+        viewModel.setPrivateField(
+            "radioEngine",
+            RadioReplenishmentEngine(
+                retriever = com.twocents.player.data.RadioCandidateRetriever(),
+                trackLookup = library,
+            ),
+        )
+        val current = track("current", "Current").copy(album = "A1", coverUrl = "https://cover.example/1.jpg")
+        val pending = unresolvedTrack("pending").copy(album = "A2", coverUrl = "https://cover.example/2.jpg")
+        viewModel.setPrivateFavoritesState(FavoritesUiState(tracks = listOf(track("seed", "Seed"))))
+        viewModel.setPrivateField("radioSession", radioSession(listOf(current, pending)))
+        viewModel.invokePrepareTrackForPlayback(
+            queue = listOf(current, pending),
+            index = 0,
+            playWhenReady = true,
+            startPositionMs = 0L,
+            sourceName = "AI",
+        )
+        val prefetchJob = viewModel.getPrivateField("queuePrefetchJob") as? Job
+        assertTrue("Expected prefetch job to be active before replan", prefetchJob?.isActive == true)
+
+        viewModel.setRadioSteer("放松")
+
+        assertTrue("Expected replanRadioQueue to cancel in-flight prefetchJob", prefetchJob?.isCancelled == true)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun queueMoreRadioRecommendations_retriesOnceAfterTransientFailureWhenWaitingToAdvance() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val library = MusicLibraryRepository(
+            neteaseRepository = RecordingMusicSourceRepository(source = TrackSource.NETEASE),
+            kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+        )
+        val appendedTrack = track("recovered", "Recovered").copy(
+            album = "Recovered Album",
+            coverUrl = "https://cover.example/recovered.jpg",
+        )
+        var attemptsCount = 0
+        val flakySource = object : RadioCandidateSource {
+            override suspend fun requestRadioCandidates(
+                settings: com.twocents.player.data.AiServiceConfig,
+                request: com.twocents.player.data.RadioRecommendationRequest,
+            ): List<AiSuggestedTrack> {
+                attemptsCount += 1
+                if (attemptsCount == 1) {
+                    throw java.io.IOException("transient timeout")
+                }
+                return listOf(
+                    AiSuggestedTrack(
+                        title = appendedTrack.title,
+                        artist = appendedTrack.artist,
+                        resolvedTrack = appendedTrack,
+                    ),
+                )
+            }
+        }
+        viewModel.setPrivateField("musicLibraryRepository", library)
+        viewModel.setPrivateField(
+            "radioEngine",
+            RadioReplenishmentEngine(
+                retriever = com.twocents.player.data.RadioCandidateRetriever(similarSource = flakySource),
+                trackLookup = library,
+            ),
+        )
+        val current = track("current", "Current")
+        viewModel.onPlayerQueueChanged(listOf(current), 0, 30_000L, current.durationMs, true)
+        viewModel.setPrivateFavoritesState(FavoritesUiState(tracks = listOf(track("seed", "Seed"))))
+        viewModel.setPrivateField("radioSession", radioSession(listOf(current)))
+        viewModel.applyPlaybackSource("AI")
+
+        viewModel.invokeQueueMoreRecommendations(force = true, advanceToFirstNewTrack = true)
+        var poll = 0
+        while (viewModel.playbackState.currentTrack?.id != appendedTrack.id && poll < 50) {
+            advanceTimeBy(2_500L)
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            poll += 1
+        }
+
+        assertEquals(2, attemptsCount)
+        assertEquals(appendedTrack.id, viewModel.playbackState.currentTrack?.id)
+        val loadCommand = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
+        assertEquals(appendedTrack.id, loadCommand.queue[loadCommand.index].id)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun onPlayerError_delaysFirstRecoveryAttemptBeforeReResolving() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val neteaseSource = RecordingMusicSourceRepository(source = TrackSource.NETEASE)
+        viewModel.setPrivateField(
+            "musicLibraryRepository",
+            MusicLibraryRepository(
+                neteaseRepository = neteaseSource,
+                kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+            ),
+        )
+        val failedTrack = track(id = "delayed", title = "Delayed").copy(
+            album = "Delayed Album",
+            coverUrl = "https://cover.example/delayed.jpg",
+        )
+        viewModel.onPlayerQueueChanged(
+            queue = listOf(failedTrack),
+            currentIndex = 0,
+            positionMs = 18L,
+            durationMs = failedTrack.durationMs,
+            isPlaying = false,
+            playWhenReady = true,
+        )
+        viewModel.applyPlaybackSource("AI")
+
+        viewModel.onPlayerError("Source error")
+        runCurrent()
+        Thread.sleep(50L)
+        advanceTimeBy(700L)
+        runCurrent()
+        assertTrue("Expected first recovery attempt to delay before resolving", neteaseSource.resolveCalls.isEmpty())
+
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        var attempts = 0
+        while (viewModel.playbackState.currentTrack?.audioUrl.isNullOrBlank() && attempts < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            attempts += 1
+        }
+
+        val command = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
+        assertEquals("netease:delayed", command.queue[command.index].id)
+        assertTrue(command.playWhenReady)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun onPlayerQueueChanged_whenPlaybackEndedOnLastRadioTrack_refillsAndLoadsNextTrack() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val library = MusicLibraryRepository(
+            neteaseRepository = RecordingMusicSourceRepository(source = TrackSource.NETEASE),
+            kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+        )
+        val appendedTrack = track("next-after-end", "Next After End").copy(
+            album = "End Album",
+            coverUrl = "https://cover.example/next-after-end.jpg",
+        )
+        val fastSource = object : RadioCandidateSource {
+            override suspend fun requestRadioCandidates(
+                settings: com.twocents.player.data.AiServiceConfig,
+                request: com.twocents.player.data.RadioRecommendationRequest,
+            ): List<AiSuggestedTrack> {
+                return listOf(AiSuggestedTrack(appendedTrack.title, appendedTrack.artist, resolvedTrack = appendedTrack))
+            }
+        }
+        viewModel.setPrivateField("musicLibraryRepository", library)
+        viewModel.setPrivateField(
+            "radioEngine",
+            RadioReplenishmentEngine(
+                retriever = com.twocents.player.data.RadioCandidateRetriever(similarSource = fastSource),
+                trackLookup = library,
+            ),
+        )
+        val lastTrack = track("last", "Last", durationMs = 180_000L)
+        viewModel.setPrivateFavoritesState(FavoritesUiState(tracks = listOf(track("seed", "Seed"))))
+        viewModel.setPrivateField("radioSession", radioSession(listOf(lastTrack)))
+        viewModel.applyPlaybackSource("AI")
+
+        viewModel.onPlayerQueueChanged(
+            queue = listOf(lastTrack),
+            currentIndex = 0,
+            positionMs = lastTrack.durationMs,
+            durationMs = lastTrack.durationMs,
+            isPlaying = false,
+            playWhenReady = true,
+            isPreparing = false,
+            playbackEnded = true,
+        )
+
+        var attempts = 0
+        while (viewModel.playbackState.currentTrack?.id != appendedTrack.id && attempts < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            attempts += 1
+        }
+
+        assertEquals("AI", viewModel.getPlaybackSource())
+        assertEquals(appendedTrack.id, viewModel.playbackState.currentTrack?.id)
+        val loadCommand = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
+        assertEquals(appendedTrack.id, loadCommand.queue[loadCommand.index].id)
+        assertTrue(loadCommand.playWhenReady)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun onPlayerQueueChanged_whenPlaybackEndedDuringInFlightRefill_advancesAfterRefillCompletes() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val application = FakeApplication()
+        val viewModel = PlayerViewModel(application)
+        val library = MusicLibraryRepository(
+            neteaseRepository = RecordingMusicSourceRepository(source = TrackSource.NETEASE),
+            kuwoRepository = RecordingMusicSourceRepository(source = TrackSource.KUWO),
+        )
+        val refillGate = CompletableDeferred<Unit>()
+        val appendedTrack = track("after-inflight", "After Inflight").copy(
+            album = "Inflight Album",
+            coverUrl = "https://cover.example/after-inflight.jpg",
+        )
+        val gatedSource = object : RadioCandidateSource {
+            override suspend fun requestRadioCandidates(
+                settings: com.twocents.player.data.AiServiceConfig,
+                request: com.twocents.player.data.RadioRecommendationRequest,
+            ): List<AiSuggestedTrack> {
+                refillGate.await()
+                return listOf(AiSuggestedTrack(appendedTrack.title, appendedTrack.artist, resolvedTrack = appendedTrack))
+            }
+        }
+        viewModel.setPrivateField("musicLibraryRepository", library)
+        viewModel.setPrivateField(
+            "radioEngine",
+            RadioReplenishmentEngine(
+                retriever = com.twocents.player.data.RadioCandidateRetriever(similarSource = gatedSource),
+                trackLookup = library,
+            ),
+        )
+        val lastTrack = track("last-inflight", "Last Inflight", durationMs = 180_000L)
+        viewModel.onPlayerQueueChanged(listOf(lastTrack), 0, 150_000L, lastTrack.durationMs, true)
+        viewModel.setPrivateFavoritesState(FavoritesUiState(tracks = listOf(track("seed", "Seed"))))
+        viewModel.setPrivateField("radioSession", radioSession(listOf(lastTrack)))
+        viewModel.applyPlaybackSource("AI")
+
+        // Background auto-refill starts while song is playing.
+        viewModel.invokeQueueMoreRecommendations(force = false, advanceToFirstNewTrack = false)
+        // Song reaches STATE_ENDED before refill returns.
+        viewModel.onPlayerQueueChanged(
+            queue = listOf(lastTrack),
+            currentIndex = 0,
+            positionMs = lastTrack.durationMs,
+            durationMs = lastTrack.durationMs,
+            isPlaying = false,
+            playWhenReady = true,
+            isPreparing = false,
+            playbackEnded = true,
+        )
+        refillGate.complete(Unit)
+
+        var attempts = 0
+        while (viewModel.playbackState.currentTrack?.id != appendedTrack.id && attempts < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20L)
+            attempts += 1
+        }
+
+        assertEquals("AI", viewModel.getPlaybackSource())
+        assertEquals(appendedTrack.id, viewModel.playbackState.currentTrack?.id)
+        val loadCommand = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
+        assertEquals(appendedTrack.id, loadCommand.queue[loadCommand.index].id)
+        assertTrue(loadCommand.playWhenReady)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun emitPlayerCommand_coalescesUpdateQueueAndClearsOnLoadTrack() {
+        val viewModel = PlayerViewModel(FakeApplication())
+        val first = track("first", "First")
+        val second = track("second", "Second")
+        val third = track("third", "Third")
+        viewModel.onPlayerQueueChanged(listOf(first), 0, 10_000L, first.durationMs, true)
+
+        viewModel.seekTo(20_000L)
+        viewModel.invokePublishQueue(listOf(first, second), "REGULAR")
+        viewModel.invokePublishQueue(listOf(first, second, third), "REGULAR")
+
+        val seek = viewModel.pendingPlayerCommand as PlayerCommand.SeekTo
+        viewModel.onPlayerCommandHandled(seek.id)
+        val coalescedUpdate = viewModel.pendingPlayerCommand as PlayerCommand.UpdateQueue
+        assertEquals(listOf(first.id, second.id, third.id), coalescedUpdate.queue.map { it.id })
+
+        // LoadTrack clears queued UpdateQueue.
+        viewModel.selectTrack(third)
+        val load = viewModel.pendingPlayerCommand as PlayerCommand.LoadTrack
+        assertEquals(third.id, load.queue[load.index].id)
+        viewModel.onPlayerCommandHandled(load.id)
+        assertNull(viewModel.pendingPlayerCommand)
     }
 
     private fun radioSession(queue: List<Track>): RadioSessionState {
